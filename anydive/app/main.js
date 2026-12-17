@@ -87,6 +87,7 @@ const {
 const {
   pointerMode,
   movedDuringAction,
+  settlePointer,
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
@@ -976,6 +977,12 @@ async function execute(steps, localOnly, metrics) {
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
         if (windows) tracePointer(last, "move");
+        // macOS applies a posted move asynchronously: wait for it to land so
+        // a move still in flight is not read as the user taking the pointer.
+        if (mac)
+          await settlePointer(mode, last, cursor, {
+            live: () => token === epoch,
+          });
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);

@@ -10,6 +10,26 @@ function movedDuringAction(mode, expected, current) {
   return distance(expected, current) > limits[pointerMode(mode)];
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A posted move lands asynchronously, and later under load (screen capture,
+// a busy model). Poll until the cursor reaches the target so a move still in
+// flight is not read as the user taking the pointer. Gives up after `timeout`
+// ms and leaves the decision to the next movedDuringAction check.
+async function settlePointer(
+  mode,
+  target,
+  read,
+  { timeout = 300, interval = 10, wait = sleep, live = () => true } = {},
+) {
+  for (let waited = 0; waited < timeout; waited += interval) {
+    if (!live()) return false;
+    if (!movedDuringAction(mode, target, await read())) return true;
+    await wait(interval);
+  }
+  return false;
+}
+
 function watchMovement(mode) {
   const limit = Math.max(6, limits[pointerMode(mode)]);
   let origin, anchor, previous;
@@ -74,6 +94,7 @@ function windowsTyping(held, ignored) {
 module.exports = {
   pointerMode,
   movedDuringAction,
+  settlePointer,
   watchMovement,
   PointerAlignmentError,
   alignWindowsPointer,

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   pointerMode,
   movedDuringAction,
+  settlePointer,
   watchMovement,
   alignWindowsPointer,
   PointerAlignmentError,
@@ -56,6 +57,49 @@ test("action drift is relative to the target, including diagonal movement", () =
     assert.equal(movedDuringAction(mode, target, point(limit - 20, 81)), true);
     assert.equal(movedDuringAction(mode, target, point(-20, 79 - limit)), true);
   }
+});
+
+test("a posted move still in flight is waited for instead of read as a takeover", async () => {
+  const target = point(907, 491);
+  const positions = [point(1467, 932), point(1467, 932), point(1200, 700)];
+  let reads = 0;
+  const waits = [];
+  const arrived = await settlePointer(
+    "sensitive",
+    target,
+    async () => positions[reads++] ?? point(909, 493),
+    { wait: async (ms) => waits.push(ms) },
+  );
+  assert.equal(arrived, true);
+  assert.equal(reads, 4);
+  assert.deepEqual(waits, [10, 10, 10]);
+  assert.equal(movedDuringAction("sensitive", target, point(909, 493)), false);
+});
+
+test("a pointer that never reaches the target stops waiting and still fails the check", async () => {
+  const target = point(197, 60);
+  let reads = 0;
+  const arrived = await settlePointer(
+    "controller",
+    target,
+    async () => (reads++, point(756, 123)),
+    { timeout: 50, interval: 10, wait: async () => {} },
+  );
+  assert.equal(arrived, false);
+  assert.equal(reads, 5);
+  assert.equal(movedDuringAction("controller", target, point(756, 123)), true);
+});
+
+test("a cancelled action stops waiting for the pointer at once", async () => {
+  let reads = 0;
+  const arrived = await settlePointer(
+    "standard",
+    point(0, 0),
+    async () => (reads++, point(500, 500)),
+    { live: () => false, wait: async () => {} },
+  );
+  assert.equal(arrived, false);
+  assert.equal(reads, 0);
 });
 
 test("standard tolerates seven pixels of stick drift, sensitive keeps the old thresholds", () => {
