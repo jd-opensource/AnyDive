@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from benchmarks.core.agent import AgentConfig, JsonPoseAgent
-from benchmarks.core.model import MockPolicyTransport
+from benchmarks.core.model import MockPolicyTransport, OpenAIChatTransport, get_profile
 from benchmarks.core.schema import ClockMode, EpisodeSpec
 from benchmarks.core.scoring import (
     format_summary_table,
@@ -300,6 +300,139 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cli_main(["list"]), 0)
         self.assertEqual(cli_main(["cluster", "--benchmark", "libero"]), 0)
         self.assertEqual(cli_main(["cluster", "--benchmark", "robodojo"]), 0)
+
+    def test_scoring_aggregates_ttft_and_prefix_cache_metrics(self) -> None:
+        records = [
+            {
+                "step": 0,
+                "score": 1.0,
+                "data_source": "libero_spatial",
+                "num_turns": 2,
+                "turns": [
+                    {
+                        "think_wall_s": 1.0,
+                        "ttft_s": 0.4,
+                        "prompt_tokens": 1000,
+                        "cached_tokens": 0,
+                        "completion_tokens": 100,
+                    },
+                    {
+                        "think_wall_s": 0.6,
+                        "ttft_s": 0.15,
+                        "prompt_tokens": 1500,
+                        "cached_tokens": 1200,
+                        "completion_tokens": 80,
+                    },
+                    {
+                        "think_wall_s": 0.0,
+                        "ttft_s": None,
+                        "prompt_tokens": 0,
+                        "cached_tokens": 0,
+                        "completion_tokens": 0,
+                        "cancelled": True,
+                    },
+                ],
+            }
+        ]
+        summary = summarize_records(records)
+        rt = summary["realtime_metrics"]
+        self.assertAlmostEqual(rt["ttft_s_p50"], 0.275, places=3)
+        self.assertAlmostEqual(rt["ttft_s_p95"], 0.3875, places=3)
+        self.assertEqual(rt["total_prompt_tokens"], 2500)
+        self.assertEqual(rt["total_cached_tokens"], 1200)
+        self.assertAlmostEqual(rt["prefix_cache_hit_rate"], 0.48, places=4)
+
+        table = format_summary_table(summary)
+        self.assertIn("TTFT:", table)
+        self.assertIn("Prefix cache: 48.0%", table)
+
+        # When the server omits cached_tokens (None), do not report a misleading 0.0% cache hit rate.
+        unreported = [
+            {
+                "step": 0,
+                "score": 0.0,
+                "data_source": "libero_spatial",
+                "num_turns": 1,
+                "turns": [
+                    {
+                        "think_wall_s": 1.0,
+                        "ttft_s": 0.3,
+                        "prompt_tokens": 1000,
+                        "cached_tokens": None,
+                        "completion_tokens": 50,
+                    }
+                ],
+            }
+        ]
+        unreported_summary = summarize_records(unreported)
+        self.assertNotIn("prefix_cache_hit_rate", unreported_summary["realtime_metrics"])
+        self.assertNotIn("Prefix cache:", format_summary_table(unreported_summary))
+
+    async def test_openai_transport_records_ttft_and_cached_tokens(self) -> None:
+        from aiohttp import web
+
+        async def _handle_chat(request: web.Request) -> web.StreamResponse:
+            body = await request.json()
+            if not body.get("stream", False):
+                return web.json_response(
+                    {
+                        "choices": [{"index": 0, "message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {
+                            "prompt_tokens": 2000,
+                            "completion_tokens": 20,
+                            "prompt_cache_hit_tokens": 1600,
+                        },
+                    }
+                )
+            resp = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
+            await resp.prepare(request)
+            chunks = [
+                {"choices": [{"index": 0, "delta": {"reasoning_content": "plan"}, "finish_reason": None}]},
+                {"choices": [{"index": 0, "delta": {"content": "hello"}, "finish_reason": "stop"}]},
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 4000,
+                        "completion_tokens": 50,
+                        "prompt_tokens_details": {"cached_tokens": 3000},
+                        "completion_tokens_details": {"reasoning_tokens": 15},
+                    },
+                },
+            ]
+            for c in chunks:
+                await resp.write(f"data: {json.dumps(c)}\n\n".encode("utf-8"))
+            await resp.write(b"data: [DONE]\n\n")
+            await resp.write_eof()
+            return resp
+
+        app = web.Application()
+        app.router.add_post("/v1/chat/completions", _handle_chat)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        base_url = f"http://127.0.0.1:{port}/v1"
+
+        t_stream = OpenAIChatTransport(base_url=base_url, model="m", stream=True)
+        t_sync = OpenAIChatTransport(base_url=base_url, model="m", stream=False)
+        try:
+            res_s = await t_stream.generate([{"role": "user", "content": "hi"}], profile=get_profile("openai_chat"))
+            self.assertEqual(res_s.text, "hello")
+            self.assertEqual(res_s.reasoning_text, "plan")
+            self.assertEqual(res_s.prompt_tokens, 4000)
+            self.assertEqual(res_s.cached_tokens, 3000)
+            self.assertIsNotNone(res_s.ttft_s)
+            self.assertGreaterEqual(res_s.ttft_s, 0.0)
+            self.assertLessEqual(res_s.ttft_s, res_s.wall_time_s + 1e-6)
+
+            res_ns = await t_sync.generate([{"role": "user", "content": "hi"}], profile=get_profile("deepseek_chat"))
+            self.assertEqual(res_ns.cached_tokens, 1600)
+            self.assertIsNone(res_ns.ttft_s)
+        finally:
+            await t_stream.close()
+            await t_sync.close()
+            await runner.cleanup()
 
 
 if __name__ == "__main__":

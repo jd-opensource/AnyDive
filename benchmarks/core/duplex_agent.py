@@ -88,6 +88,7 @@ class StreamingAgentConfig:
     interrupt_on_scene_change: bool = True
     adaptive_effort: bool = False
     initial_effort: str = "xhigh"
+    stable_system_prompt: bool = False
     video_frames_per_turn: int = 2
     sampling: dict[str, Any] | None = None
 
@@ -265,6 +266,7 @@ class StreamingDuplexAgent:
             "mid_motion_replans": 0,
             "fine_motion_holds": 0,
             "total_prompt_tokens": 0,
+            "total_cached_tokens": None,
             "total_completion_tokens": 0,
             "total_reasoning_tokens": 0,
         }
@@ -455,7 +457,14 @@ class StreamingDuplexAgent:
                                 new_inst = str(ev.payload.get("instruction", "")).strip()
                                 if new_inst:
                                     instruction = new_inst
-                                    if messages and messages[0].get("role") == "system":
+                                    # Preserve messages[0] when stable_system_prompt is enabled so
+                                    # prefix KV-caches survive interrupts; the new goal is delivered
+                                    # via the appended [EVENT] note below.
+                                    if (
+                                        not self.config.stable_system_prompt
+                                        and messages
+                                        and messages[0].get("role") == "system"
+                                    ):
                                         messages[0]["content"] = JsonBlockProtocol.system_prompt(
                                             env.spec.environment_prompt, instruction
                                         )
@@ -618,6 +627,10 @@ class StreamingDuplexAgent:
                         else:
                             assert model_res is not None
                             stats["total_prompt_tokens"] += model_res.prompt_tokens
+                            if model_res.cached_tokens is not None:
+                                stats["total_cached_tokens"] = (
+                                    stats["total_cached_tokens"] or 0
+                                ) + model_res.cached_tokens
                             stats["total_completion_tokens"] += model_res.completion_tokens
                             stats["total_reasoning_tokens"] += model_res.reasoning_tokens
 
@@ -683,8 +696,10 @@ class StreamingDuplexAgent:
                                             think_virtual_s=0.0,
                                             env_wall_s=0.0,
                                             prompt_tokens=model_res.prompt_tokens,
+                                            cached_tokens=model_res.cached_tokens,
                                             completion_tokens=model_res.completion_tokens,
                                             reasoning_tokens=model_res.reasoning_tokens,
+                                            ttft_s=model_res.ttft_s,
                                             response_text=model_res.text,
                                             reasoning_text=model_res.reasoning_text,
                                             error=str(parse_exc),
@@ -745,8 +760,10 @@ class StreamingDuplexAgent:
                                         think_virtual_s=0.0,
                                         env_wall_s=time.monotonic() - t_env0,
                                         prompt_tokens=model_res.prompt_tokens,
+                                        cached_tokens=model_res.cached_tokens,
                                         completion_tokens=model_res.completion_tokens,
                                         reasoning_tokens=model_res.reasoning_tokens,
+                                        ttft_s=model_res.ttft_s,
                                         action=exec_action,
                                         outcome=status.status,
                                         response_text=model_res.text,

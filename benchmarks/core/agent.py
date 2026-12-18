@@ -123,6 +123,7 @@ class JsonPoseAgent:
         messages: list[dict[str, Any]] = []
 
         total_prompt_tokens = 0
+        total_cached_tokens: int | None = None
         total_completion_tokens = 0
         total_reasoning_tokens = 0
 
@@ -170,6 +171,8 @@ class JsonPoseAgent:
                 )
 
                 total_prompt_tokens += model_result.prompt_tokens
+                if model_result.cached_tokens is not None:
+                    total_cached_tokens = (total_cached_tokens or 0) + model_result.cached_tokens
                 total_completion_tokens += model_result.completion_tokens
                 total_reasoning_tokens += model_result.reasoning_tokens
 
@@ -192,8 +195,10 @@ class JsonPoseAgent:
                             think_virtual_s=0.0,
                             env_wall_s=0.0,
                             prompt_tokens=model_result.prompt_tokens,
+                            cached_tokens=model_result.cached_tokens,
                             completion_tokens=model_result.completion_tokens,
                             reasoning_tokens=model_result.reasoning_tokens,
+                            ttft_s=model_result.ttft_s,
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error="response_token_budget_exceeded",
@@ -231,8 +236,10 @@ class JsonPoseAgent:
                                         think_virtual_s=think_virtual_s,
                                         env_wall_s=0.0,
                                         prompt_tokens=model_result.prompt_tokens,
+                                        cached_tokens=model_result.cached_tokens,
                                         completion_tokens=model_result.completion_tokens,
                                         reasoning_tokens=model_result.reasoning_tokens,
+                                        ttft_s=model_result.ttft_s,
                                         outcome=obs.outcome,
                                         executed_steps=0,
                                         clock_advance_steps=clock_steps,
@@ -267,8 +274,10 @@ class JsonPoseAgent:
                             think_virtual_s=think_virtual_s,
                             env_wall_s=0.0,
                             prompt_tokens=model_result.prompt_tokens,
+                            cached_tokens=model_result.cached_tokens,
                             completion_tokens=model_result.completion_tokens,
                             reasoning_tokens=model_result.reasoning_tokens,
+                            ttft_s=model_result.ttft_s,
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error=str(exc),
@@ -287,8 +296,10 @@ class JsonPoseAgent:
                             think_virtual_s=think_virtual_s,
                             env_wall_s=0.0,
                             prompt_tokens=model_result.prompt_tokens,
+                            cached_tokens=model_result.cached_tokens,
                             completion_tokens=model_result.completion_tokens,
                             reasoning_tokens=model_result.reasoning_tokens,
+                            ttft_s=model_result.ttft_s,
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error=str(exc),
@@ -322,8 +333,10 @@ class JsonPoseAgent:
                         think_virtual_s=think_virtual_s,
                         env_wall_s=env_wall_s,
                         prompt_tokens=model_result.prompt_tokens,
+                        cached_tokens=model_result.cached_tokens,
                         completion_tokens=model_result.completion_tokens,
                         reasoning_tokens=model_result.reasoning_tokens,
+                        ttft_s=model_result.ttft_s,
                         action=action,
                         outcome=obs.outcome,
                         executed_steps=obs.executed_steps,
@@ -354,6 +367,7 @@ class JsonPoseAgent:
         think_latencies = [t.think_wall_s for t in turns]
         metrics = {
             "total_prompt_tokens": total_prompt_tokens,
+            "total_cached_tokens": total_cached_tokens,
             "total_completion_tokens": total_completion_tokens,
             "total_reasoning_tokens": total_reasoning_tokens,
             "mean_think_wall_s": (sum(think_latencies) / len(think_latencies)) if think_latencies else 0.0,

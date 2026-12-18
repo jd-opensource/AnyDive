@@ -79,7 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--virtual-latency-mode", default="wall", choices=["wall", "token_rate"])
     ev.add_argument("--ref-tokens-per-s", type=float, default=120.0)
     ev.add_argument("--max-sim-time-s", type=float, default=None)
-    ev.add_argument("--context-policy", default="full_history", help="full_history | windowed_images:8 | compaction:6")
+    ev.add_argument(
+        "--context-policy",
+        default="full_history",
+        help="full_history | windowed_images:8 | block_windowed_images:4:8 | compaction:6[:stride]",
+    )
     ev.add_argument("--profile", default=None, help="Model profile (qwen3_vl, qwen36, gpt6_terra, deepseek_chat, openai_chat).")
     ev.add_argument("--model-config", default=None, help="Path to YAML model registry file.")
     ev.add_argument("--base-url", default=None, help="OpenAI-compatible API base URL.")
@@ -151,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--no-early-dispatch", action="store_true", help="Wait for SSE EOS instead of dispatching immediately on closed action JSON.")
     st.add_argument("--max-concurrent-requests", type=int, default=2, help="Bounded overlapping HTTP+SSE request slots (default: 2).")
     st.add_argument("--no-interrupt-on-change", action="store_true")
+    st.add_argument("--stable-prefix", action="store_true", help="Keep system prompt immutable across instruction updates for prefix KV-cache reuse.")
     st.add_argument("--adaptive-effort", action="store_true")
     st.add_argument("--max-wall-s", type=float, default=240.0)
     st.add_argument("--max-actions", type=int, default=60)
@@ -202,6 +207,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--no-early-dispatch", action="store_true")
     lv.add_argument("--max-concurrent-requests", type=int, default=2)
     lv.add_argument("--no-interrupt-on-change", action="store_true")
+    lv.add_argument("--stable-prefix", action="store_true", help="Keep system prompt immutable across instruction updates for prefix KV-cache reuse.")
     lv.add_argument("--video-frames-per-turn", type=int, default=2)
     lv.add_argument("--voice-model", default="gpt-4o-realtime-preview", help="OpenAI Realtime voice session model.")
     lv.add_argument("--transcription-model", default="gpt-4o-mini-transcribe", help="Realtime VAD transcription model.")
@@ -474,6 +480,7 @@ async def _cmd_stream(args: argparse.Namespace) -> int:
         max_concurrent_requests=args.max_concurrent_requests,
         early_dispatch_on_json=not args.no_early_dispatch,
         interrupt_on_scene_change=not args.no_interrupt_on_change,
+        stable_system_prompt=args.stable_prefix,
         adaptive_effort=args.adaptive_effort,
         video_frames_per_turn=args.video_frames_per_turn,
         sampling=sampling,
@@ -642,6 +649,7 @@ async def _cmd_live(args: argparse.Namespace) -> int:
         max_concurrent_requests=args.max_concurrent_requests,
         early_dispatch_on_json=not args.no_early_dispatch,
         interrupt_on_scene_change=not args.no_interrupt_on_change,
+        stable_system_prompt=args.stable_prefix,
         decision_model_label=model_label,
         realtime_base_url=base_url if use_rt_voice else None,
         realtime_api_key=resolved_key if use_rt_voice else None,

@@ -164,6 +164,7 @@ class LiveConsoleConfig:
     max_concurrent_requests: int = 2
     early_dispatch_on_json: bool = True
     interrupt_on_scene_change: bool = True
+    stable_system_prompt: bool = False
     max_requests_per_goal: int = 60
     decision_model_label: str = "model"
     realtime_base_url: str | None = None
@@ -324,13 +325,14 @@ class LiveConsoleServer:
     def _rebuild_system_message(self, instruction: str) -> None:
         sys_prompt = JsonBlockProtocol.system_prompt(self._live_env_prompt, instruction)
         if self._messages and self._messages[0].get("role") == "system":
-            self._messages[0]["content"] = sys_prompt
+            # Keep messages[0] immutable when --stable-prefix is enabled so prefix KV-cache stays valid.
+            if not self.config.stable_system_prompt:
+                self._messages[0]["content"] = sys_prompt
         else:
             self._messages = [{"role": "system", "content": sys_prompt}]
 
     def _build_video_user_message(self, pkt: VideoFramePacket) -> dict[str, Any]:
         notes = list(self._pending_notes)
-        self._pending_notes.clear()
         user_text = JsonBlockProtocol.turn_text(pkt.state, event_notes=notes or None)
         blocks: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
         recent = self._ring.recent(self.config.video_frames_per_turn) or [pkt]
@@ -429,8 +431,12 @@ class LiveConsoleServer:
         self._active_action_is_fine = False
         self._prune_pipes()
 
+        had_system = bool(self._messages and self._messages[0].get("role") == "system")
         self._rebuild_system_message(clean)
-        if len(self._messages) > 1:
+        if (self.config.stable_system_prompt and had_system) or len(self._messages) > 1:
+            self._pending_notes[:] = [
+                n for n in self._pending_notes if not n.startswith("INSTRUCTION UPDATED")
+            ]
             self._pending_notes.append(
                 f"INSTRUCTION UPDATED ({source}) — stop any previous task immediately and follow ONLY: {clean}"
             )
@@ -715,6 +721,8 @@ class LiveConsoleServer:
             self._record("error", self.status)
             return
 
+        # Clear pending notes only once a reply commits so cancelled requests do not drop interrupts.
+        self._pending_notes.clear()
         self._messages.append(pipe.user_msg)
         self._messages.append({"role": "assistant", "content": model_res.text})
 

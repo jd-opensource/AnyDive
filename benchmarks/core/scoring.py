@@ -74,8 +74,12 @@ def summarize_records(
     all_scores: list[float] = []
     all_turns: list[int] = []
     think_latencies: list[float] = []
+    ttft_latencies: list[float] = []
     event_latencies: list[float] = []
     completion_tokens: list[int] = []
+    total_prompt_tokens = 0
+    total_cached_tokens = 0
+    cache_reported_turns = 0
 
     detected_tag = run_tag
     for index, rec in enumerate(records, start=1):
@@ -101,10 +105,22 @@ def summarize_records(
             detected_tag = rec["run_tag"]
 
         for turn in rec.get("turns") or []:
-            if isinstance(turn, dict) and "think_wall_s" in turn:
+            if not isinstance(turn, dict):
+                continue
+            if "think_wall_s" in turn:
                 think_latencies.append(float(turn["think_wall_s"]))
-            if isinstance(turn, dict) and "completion_tokens" in turn:
+            if not turn.get("cancelled") and turn.get("ttft_s") is not None:
+                ttft_latencies.append(float(turn["ttft_s"]))
+            if "completion_tokens" in turn:
                 completion_tokens.append(int(turn["completion_tokens"]))
+            # Include only turns where the server reported cached_tokens so
+            # unreported turns do not dilute prefix_cache_hit_rate toward 0.
+            p_tok = int(turn.get("prompt_tokens") or 0)
+            c_tok = turn.get("cached_tokens")
+            if p_tok > 0 and c_tok is not None:
+                cache_reported_turns += 1
+                total_prompt_tokens += p_tok
+                total_cached_tokens += min(p_tok, max(0, int(c_tok)))
 
         metrics = rec.get("metrics") or (rec.get("extra_fields") or {}).get("metrics") or {}
         if isinstance(metrics, dict):
@@ -147,8 +163,8 @@ def summarize_records(
             "max": max(all_turns),
         },
     }
-    if think_latencies or event_latencies or completion_tokens:
-        summary["realtime_metrics"] = {
+    if think_latencies or ttft_latencies or event_latencies or completion_tokens or total_prompt_tokens:
+        rt_metrics: dict[str, Any] = {
             "think_wall_s_p50": percentile(think_latencies, 50.0),
             "think_wall_s_p95": percentile(think_latencies, 95.0),
             "mean_completion_tokens_per_turn": (
@@ -158,6 +174,15 @@ def summarize_records(
             "event_reaction_s_p95": percentile(event_latencies, 95.0),
             "events_measured": len(event_latencies),
         }
+        if ttft_latencies:
+            rt_metrics["ttft_s_p50"] = percentile(ttft_latencies, 50.0)
+            rt_metrics["ttft_s_p95"] = percentile(ttft_latencies, 95.0)
+            rt_metrics["ttft_measured"] = len(ttft_latencies)
+        if cache_reported_turns > 0 and total_prompt_tokens > 0:
+            rt_metrics["total_prompt_tokens"] = total_prompt_tokens
+            rt_metrics["total_cached_tokens"] = total_cached_tokens
+            rt_metrics["prefix_cache_hit_rate"] = total_cached_tokens / total_prompt_tokens
+        summary["realtime_metrics"] = rt_metrics
     if detected_tag is not None:
         summary["run_tag"] = detected_tag
     return summary
@@ -204,6 +229,15 @@ def format_summary_table(summary: dict[str, Any]) -> str:
             f"Latency: think p50={rt['think_wall_s_p50']:.2f}s, p95={rt['think_wall_s_p95']:.2f}s, "
             f"mean_tok/turn={rt['mean_completion_tokens_per_turn']:.1f}"
         )
+        if rt.get("ttft_measured"):
+            lines.append(
+                f"TTFT: p50={rt['ttft_s_p50']:.2f}s, p95={rt['ttft_s_p95']:.2f}s"
+            )
+        if rt.get("total_prompt_tokens"):
+            lines.append(
+                f"Prefix cache: {rt['prefix_cache_hit_rate'] * 100:.1f}% "
+                f"({rt['total_cached_tokens']}/{rt['total_prompt_tokens']} prompt tokens)"
+            )
         if rt.get("events_measured"):
             lines.append(
                 f"Events ({rt['events_measured']}): reaction p50={rt['event_reaction_s_p50']:.2f}s, "

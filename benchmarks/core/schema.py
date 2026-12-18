@@ -192,8 +192,10 @@ class TurnTrace:
     think_virtual_s: float
     env_wall_s: float
     prompt_tokens: int = 0
+    cached_tokens: int | None = None
     completion_tokens: int = 0
     reasoning_tokens: int = 0
+    ttft_s: float | None = None
     action: dict[str, Any] | None = None
     outcome: str | None = None
     executed_steps: int = 0

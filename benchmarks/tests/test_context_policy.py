@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 
 from benchmarks.core.model import (
+    BlockWindowedImagesPolicy,
     CompactionPolicy,
     FullHistoryPolicy,
     WindowedImagesPolicy,
@@ -108,6 +109,123 @@ class ContextPolicyTests(unittest.TestCase):
         )
         url = wire[0]["content"][0]["image_url"]["url"]
         self.assertTrue(url.startswith("data:image/jpeg;base64,"))
+
+    def test_block_windowed_images_preserves_prefix_within_epoch(self) -> None:
+        policy = build_context_policy("block_windowed_images:3:5")
+        self.assertIsInstance(policy, BlockWindowedImagesPolicy)
+        sliding = WindowedImagesPolicy(keep_image_turns=4)
+        profile = get_profile("qwen3_vl")
+
+        def image_turn_mask(out_msgs: list[dict]) -> list[bool]:
+            return [
+                any(b.get("type") == "image" for b in m["content"])
+                for m in out_msgs
+                if m["role"] == "user"
+            ]
+
+        msgs: list[dict] = [{"role": "system", "content": "SYSTEM"}]
+        prev_block_wire: list[dict] | None = None
+        prev_slide_wire: list[dict] | None = None
+        block_prefix_hits = 0
+        slide_steady_hits = 0
+        total_transitions = 0
+        steady_transitions = 0
+
+        for turn in range(13):
+            msgs.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": f'{{"arm": {{"x": {turn}}}}}\n\nReminder'},
+                        {"type": "text", "text": "[agentview]"},
+                        {"type": "image", "frame": CameraFrame(name="agentview", png_base64="AAAA")},
+                        {"type": "text", "text": "[wrist]"},
+                        {"type": "image", "frame": CameraFrame(name="wrist", png_base64="BBBB")},
+                    ],
+                }
+            )
+            prepared = policy.prepare(msgs, profile=profile)
+            mask = image_turn_mask(prepared)
+            kept = sum(mask)
+            n_users = len(mask)
+            if n_users <= 5:
+                self.assertEqual(kept, n_users)
+            else:
+                self.assertGreaterEqual(kept, 3)
+                self.assertLessEqual(kept, 5)
+            # Idempotency check (important for concurrent / prewarm requests)
+            wire = serialize_openai_messages(prepared, image_format=profile.image_format)
+            self.assertEqual(
+                wire,
+                serialize_openai_messages(policy.prepare(msgs, profile=profile), image_format=profile.image_format),
+            )
+            slide_wire = serialize_openai_messages(sliding.prepare(msgs, profile=profile), image_format=profile.image_format)
+
+            if prev_block_wire is not None and prev_slide_wire is not None:
+                total_transitions += 1
+                if wire[: len(prev_block_wire)] == prev_block_wire:
+                    block_prefix_hits += 1
+                if n_users > 4:
+                    steady_transitions += 1
+                    if slide_wire[: len(prev_slide_wire)] == prev_slide_wire:
+                        slide_steady_hits += 1
+            prev_block_wire = wire
+            prev_slide_wire = slide_wire
+
+            msgs.append(
+                {
+                    "role": "assistant",
+                    "content": f"<think>step {turn}</think>\n```json\n{{\"arm\": {{\"x\": 1}}}}\n```",
+                    "reasoning_content": f"raw_reasoning_{turn}",
+                }
+            )
+
+        # Sliding window mutates prefix on every turn after k=4 (0% steady-state prefix preservation).
+        self.assertEqual(slide_steady_hits, 0)
+        self.assertGreater(steady_transitions, 0)
+        # Block window preserves exact prefix on most transitions (>=70%).
+        self.assertGreaterEqual(block_prefix_hits / total_transitions, 0.7)
+
+        with self.assertRaises(ValueError):
+            BlockWindowedImagesPolicy(keep_min=0, keep_max=4)
+        with self.assertRaises(ValueError):
+            BlockWindowedImagesPolicy(keep_min=6, keep_max=4)
+        with self.assertRaises(ValueError):
+            build_context_policy("block_windowed_images:6:4")
+
+    def test_compaction_policy_stride_preserves_prefix_between_epochs(self) -> None:
+        policy = build_context_policy("compaction:2:3")
+        self.assertIsInstance(policy, CompactionPolicy)
+        profile = get_profile("qwen3_vl")
+
+        msgs: list[dict] = [{"role": "system", "content": "SYSTEM"}]
+        snapshots: dict[int, list[dict]] = {}
+        for turn in range(9):
+            msgs.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": f'{{"arm": {{"x": {turn}}}}}\n\nReminder'},
+                        {"type": "image", "frame": CameraFrame(name="agentview", png_base64="AAAA")},
+                    ],
+                }
+            )
+            snapshots[turn + 1] = policy.prepare(msgs, profile=profile)
+            msgs.append(
+                {
+                    "role": "assistant",
+                    "content": f"```json\n{{\"arm\": {{\"x\": {turn}}}}}\n```",
+                }
+            )
+
+        out_6, out_7, out_8, out_9 = snapshots[6], snapshots[7], snapshots[8], snapshots[9]
+        # Within the same compaction epoch (stride=3), the compacted summary and retained prefix remain identical.
+        self.assertEqual(out_6[1]["content"], out_7[1]["content"])
+        self.assertEqual(out_7[: len(out_6)], out_6)
+        self.assertEqual(out_7[1]["content"], out_8[1]["content"])
+        self.assertEqual(out_8[: len(out_7)], out_7)
+        # Once the stride boundary is crossed, the compacted summary advances in a single block.
+        self.assertNotEqual(out_8[1]["content"], out_9[1]["content"])
 
 
 if __name__ == "__main__":

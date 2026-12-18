@@ -305,6 +305,89 @@ class LiveConsoleTests(unittest.TestCase):
 
         asyncio.run(_scenario())
 
+    def test_live_console_stable_system_prompt_preserves_prefix(self) -> None:
+        async def _scenario() -> None:
+            env = _FakeLiveStreamingEnv()
+            seen_sys: list[str] = []
+            seen_users: list[str] = []
+
+            class _RecordingTransport(ModelTransport):
+                @property
+                def model_name(self) -> str:
+                    return "recording-model"
+
+                async def generate(
+                    self,
+                    messages: list[dict[str, Any]],
+                    *,
+                    profile: ModelProfile,
+                    sampling: dict[str, Any] | None = None,
+                    effort: str | None = None,
+                    on_transport: Callable[[str], None] | None = None,
+                    early_stop_predicate: Callable[[str], bool] | None = None,
+                ) -> ModelTurnResult:
+                    _ = (profile, sampling, effort, early_stop_predicate)
+                    if on_transport is not None:
+                        on_transport("uploaded")
+                    seen_sys.append(str(messages[0]["content"]))
+                    seen_users.append(
+                        "\n".join(m["content"][0]["text"] for m in messages if m["role"] == "user")
+                    )
+                    payload = '{"arm": {"x": 4.0, "y": 0.0, "z": 0.0, "roll": 0, "pitch": 0, "yaw": 0}, "gripper": {"width": 0}}'
+                    if on_transport is not None:
+                        on_transport("released")
+                    return ModelTurnResult(text=f"```json\n{payload}\n```", finish_reason="stop", wall_time_s=0.01)
+
+            episodes = [
+                EpisodeSpec(
+                    benchmark="libero",
+                    data_source="libero_object",
+                    env_class=LIBERO_SPEC.env_class,
+                    env_args={"suite": "libero_object", "task_id": 0, "trial_id": 0},
+                ),
+            ]
+            server = LiveConsoleServer(
+                env=env,
+                episodes=episodes,
+                transport=_RecordingTransport(),
+                profile="gpt6_terra",
+                config=LiveConsoleConfig(
+                    benchmark="libero",
+                    host="127.0.0.1",
+                    port=0,
+                    stream_hz=15.0,
+                    min_replan_interval_s=0.1,
+                    stable_system_prompt=True,
+                ),
+            )
+            await server.start()
+            base = f"http://127.0.0.1:{server.port}"
+            headers = {"Origin": base, "Content-Type": "application/json"}
+            try:
+                async with aiohttp.ClientSession() as client:
+                    for _ in range(30):
+                        async with client.get(base + "/state") as r:
+                            if (await r.json())["frame_seq"] >= 1:
+                                break
+                        await asyncio.sleep(0.02)
+
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "Pick up bowl"}))
+                    await asyncio.sleep(0.15)
+                    await client.post(
+                        base + "/instruction",
+                        headers=headers,
+                        data=json.dumps({"text": "Move to basket instead", "source": "voice"}),
+                    )
+                    await asyncio.sleep(0.2)
+            finally:
+                await server.close()
+
+            self.assertGreaterEqual(len(seen_sys), 2)
+            self.assertEqual(len(set(seen_sys)), 1)
+            self.assertIn("Move to basket instead", seen_users[-1])
+
+        asyncio.run(_scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

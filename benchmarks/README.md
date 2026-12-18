@@ -144,11 +144,21 @@ python3 -m benchmarks eval \
   --output-dir runs/robodojo_328_eval
 ```
 
+## Prefix-Cache Options
+
+When serving against backends with prefix KV-caching (such as vLLM `--enable-prefix-caching` or cloud prompt caching):
+
+- `--context-policy block_windowed_images:<keep_min>:<keep_max>` (e.g. `block_windowed_images:4:8`): keeps the prompt prefix unchanged within each epoch and evicts old image turns in blocks instead of shifting the prefix every turn.
+- `--context-policy compaction:<keep>:<stride>` (e.g. `compaction:6:4`, default `stride=1`): compacts older turns in fixed-size strides rather than every turn.
+- `--stable-prefix` (`stream` and `live`): keeps `messages[0]` immutable on `instruction_update` and passes goal changes via append-only `[EVENT]` notes.
+
 ## Scoring & Wilson 95% CI
 
 ```bash
 python3 -m benchmarks score runs/libero_200_eval/trajectories.jsonl
 ```
+
+When present in trajectory logs, `score` also summarizes streaming `TTFT` (p50 and p95) and token-weighted `Prefix cache` hit rate from provider-reported `cached_tokens`.
 
 ## Adding a New Benchmark
 

@@ -231,12 +231,77 @@ class WindowedImagesPolicy(ContextPolicy):
         return base
 
 
+class BlockWindowedImagesPolicy(ContextPolicy):
+    """Prefix-stable image window using block eviction across [keep_min, keep_max].
+
+    Within each epoch of ``block = keep_max - keep_min + 1`` user turns, earlier
+    turns are never modified so provider/vLLM prefix KV-caches remain valid.
+    Once the window exceeds ``keep_max``, the oldest ``block`` image turns are
+    evicted together, returning the active window to ``keep_min``.
+    """
+
+    def __init__(self, keep_min: int = 4, keep_max: int = 8) -> None:
+        if keep_min < 1:
+            raise ValueError("keep_min must be >= 1")
+        if keep_max < keep_min:
+            raise ValueError("keep_max must be >= keep_min")
+        self.keep_min = keep_min
+        self.keep_max = keep_max
+        self.keep_image_turns = keep_max
+        self.name = f"block_windowed_images(min={keep_min},max={keep_max})"
+
+    def _evicted_user_count(self, total_user_turns: int) -> int:
+        # Hold eviction count steady across each epoch of `block` turns so the
+        # serialized prefix stays byte-identical until the window exceeds keep_max.
+        if total_user_turns <= self.keep_max:
+            return 0
+        block = self.keep_max - self.keep_min + 1
+        epochs = (total_user_turns - self.keep_min) // block
+        return epochs * block
+
+    def prepare(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        profile: ModelProfile,
+    ) -> list[dict[str, Any]]:
+        base = FullHistoryPolicy().prepare(messages, profile=profile)
+        user_indices = [i for i, m in enumerate(base) if m.get("role") == "user"]
+        evict_n = self._evicted_user_count(len(user_indices))
+        if evict_n <= 0:
+            return base
+
+        for idx in user_indices[:evict_n]:
+            content = base[idx].get("content")
+            if isinstance(content, list):
+                new_blocks: list[dict[str, Any]] = []
+                dropped = 0
+                for block in content:
+                    if block.get("type") in ("image", "image_url"):
+                        dropped += 1
+                    else:
+                        new_blocks.append(block)
+                if dropped:
+                    new_blocks.append(
+                        {"type": "text", "text": f"[{dropped} historical camera frame(s) omitted]"}
+                    )
+                base[idx]["content"] = new_blocks
+        return base
+
+
 class CompactionPolicy(ContextPolicy):
-    def __init__(self, keep_recent_turns: int = 6) -> None:
+    def __init__(self, keep_recent_turns: int = 6, stride: int = 1) -> None:
         if keep_recent_turns < 1:
             raise ValueError("keep_recent_turns must be >= 1")
+        if stride < 1:
+            raise ValueError("stride must be >= 1")
         self.keep_recent_turns = keep_recent_turns
-        self.name = f"compaction(k={keep_recent_turns})"
+        self.stride = stride
+        self.name = (
+            f"compaction(k={keep_recent_turns})"
+            if stride == 1
+            else f"compaction(k={keep_recent_turns},stride={stride})"
+        )
 
     def prepare(
         self,
@@ -254,8 +319,19 @@ class CompactionPolicy(ContextPolicy):
         if len(dialog) <= keep_msg_count:
             return system_msgs + dialog
 
-        older = dialog[:-keep_msg_count]
-        recent = dialog[-keep_msg_count:]
+        if self.stride == 1:
+            compact_msg_count = len(dialog) - keep_msg_count
+        else:
+            # Quantize compaction to `stride`-turn steps so the leading
+            # [COMPACTED HISTORY] message remains unchanged between boundaries.
+            excess_pairs = (len(dialog) - keep_msg_count) // 2
+            compact_pairs = (excess_pairs // self.stride) * self.stride
+            if compact_pairs <= 0:
+                return system_msgs + dialog
+            compact_msg_count = compact_pairs * 2
+
+        older = dialog[:compact_msg_count]
+        recent = dialog[compact_msg_count:]
         summary_lines: list[str] = ["[COMPACTED HISTORY]"]
         turn_no = 0
         for msg in older:
@@ -277,12 +353,30 @@ class CompactionPolicy(ContextPolicy):
 def build_context_policy(name: str) -> ContextPolicy:
     if name == "full_history":
         return FullHistoryPolicy()
+    if name.startswith("block_windowed_images"):
+        _, _, param = name.partition(":")
+        if not param:
+            return BlockWindowedImagesPolicy()
+        parts = param.split(":")
+        if len(parts) == 1:
+            k = int(parts[0])
+            return BlockWindowedImagesPolicy(keep_min=k, keep_max=k * 2)
+        if len(parts) == 2:
+            return BlockWindowedImagesPolicy(keep_min=int(parts[0]), keep_max=int(parts[1]))
+        raise ValueError(f"Invalid block_windowed_images spec {name!r}; expected keep_min:keep_max")
     if name.startswith("windowed_images"):
         _, _, param = name.partition(":")
         return WindowedImagesPolicy(keep_image_turns=int(param) if param else 5)
     if name.startswith("compaction"):
         _, _, param = name.partition(":")
-        return CompactionPolicy(keep_recent_turns=int(param) if param else 6)
+        if not param:
+            return CompactionPolicy()
+        parts = param.split(":")
+        if len(parts) == 1:
+            return CompactionPolicy(keep_recent_turns=int(parts[0]))
+        if len(parts) == 2:
+            return CompactionPolicy(keep_recent_turns=int(parts[0]), stride=int(parts[1]))
+        raise ValueError(f"Invalid compaction spec {name!r}; expected k or k:stride")
     raise ValueError(f"Unknown context policy {name!r}")
 
 
@@ -299,12 +393,26 @@ class ModelTurnResult:
     text: str
     reasoning_text: str = ""
     prompt_tokens: int = 0
+    cached_tokens: int | None = None
     completion_tokens: int = 0
     reasoning_tokens: int = 0
     wall_time_s: float = 0.0
+    ttft_s: float | None = None
     finish_reason: str | None = None
     opaque_reasoning: Any = None
     early_stopped: bool = False
+
+
+def _extract_cached_tokens(usage: Any) -> int | None:
+    """Return provider-reported cached prompt tokens, or None if omitted."""
+    if not isinstance(usage, dict):
+        return None
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict) and details.get("cached_tokens") is not None:
+        return max(0, int(details["cached_tokens"]))
+    if usage.get("prompt_cache_hit_tokens") is not None:
+        return max(0, int(usage["prompt_cache_hit_tokens"]))
+    return None
 
 
 class ModelTransport(ABC):
@@ -525,8 +633,10 @@ class OpenAIChatTransport(ModelTransport):
         reasoning_parts: list[str] = []
         finish_reason: str | None = None
         prompt_tokens = 0
+        cached_tokens: int | None = None
         completion_tokens = 0
         reasoning_tokens = 0
+        ttft_s: float | None = None
         early_stopped = False
 
         request = self._httpx_client.build_request(
@@ -576,6 +686,13 @@ class OpenAIChatTransport(ModelTransport):
                 usage = obj.get("usage")
                 if isinstance(usage, dict):
                     prompt_tokens = int(usage.get("prompt_tokens") or prompt_tokens)
+                    reported_cached = _extract_cached_tokens(usage)
+                    if reported_cached is not None:
+                        cached_tokens = (
+                            reported_cached
+                            if cached_tokens is None
+                            else max(cached_tokens, reported_cached)
+                        )
                     completion_tokens = int(usage.get("completion_tokens") or completion_tokens)
                     details = usage.get("completion_tokens_details") or {}
                     reasoning_tokens = int(details.get("reasoning_tokens") or reasoning_tokens)
@@ -586,8 +703,12 @@ class OpenAIChatTransport(ModelTransport):
                     delta = choice.get("delta") or {}
                     r_chunk = delta.get("reasoning_content") or delta.get("reasoning")
                     if r_chunk:
+                        if ttft_s is None:
+                            ttft_s = max(0.0, time.monotonic() - t0)
                         reasoning_parts.append(str(r_chunk))
                     if delta.get("content"):
+                        if ttft_s is None:
+                            ttft_s = max(0.0, time.monotonic() - t0)
                         chunk = str(delta["content"])
                         content_parts.append(chunk)
                         if (
@@ -622,9 +743,11 @@ class OpenAIChatTransport(ModelTransport):
             text="".join(content_parts),
             reasoning_text="".join(reasoning_parts),
             prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
             completion_tokens=completion_tokens,
             reasoning_tokens=reasoning_tokens,
             wall_time_s=time.monotonic() - t0,
+            ttft_s=ttft_s,
             finish_reason=finish_reason,
             early_stopped=early_stopped,
         )
@@ -658,9 +781,11 @@ class OpenAIChatTransport(ModelTransport):
             text=str(message.get("content") or ""),
             reasoning_text=str(message.get("reasoning_content") or message.get("reasoning") or ""),
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            cached_tokens=_extract_cached_tokens(usage),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             reasoning_tokens=int(details.get("reasoning_tokens") or 0),
             wall_time_s=wall_s,
+            ttft_s=None,
             finish_reason=choice.get("finish_reason"),
         )
 
