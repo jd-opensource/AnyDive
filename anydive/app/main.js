@@ -86,8 +86,13 @@ const {
 } = require("./controls/review");
 const {
   pointerMode,
-  movedDuringAction,
-  settlePointer,
+  usesSmartMovement,
+  Reobserve,
+  actionGuard,
+  inputReason,
+  clickPause,
+  watchClicks,
+  movementPause,
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
@@ -226,6 +231,10 @@ const visionEnabled = () => {
   return !!recipient && (windows || config.autoVisionProvider === recipient);
 };
 const visualInput = () => scoped() || visionEnabled();
+const autonomous = () => pointerMode(config.pointerMode) === "autonomous";
+// Unlike epoch (explicit cancellation), a new display revision only invalidates
+// the coordinates of a frame. The next model turn keeps the original task.
+let displayRevision = 0;
 const usingPilot = () =>
   supportsPilot && provider() === "custom" && visionEnabled();
 function visionSettings() {
@@ -330,6 +339,17 @@ ipcMain.handle("pointerMode", (_, mode) => {
   config = next;
 });
 const previewing = () => config.dryRun !== false;
+ipcMain.handle("interfaceLanguage", (_, value) => {
+  if (value !== "en" && value !== "zh-Hans")
+    throw Error("Unsupported interface language.");
+  const next = { ...config, interfaceLanguage: value };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  if (locale !== value) {
+    locale = value;
+    updateTrayMenu();
+  }
+});
 ipcMain.handle("dryRun", (event, enabled) => {
   if (
     typeof enabled !== "boolean" ||
@@ -452,8 +472,8 @@ function position(height) {
 function show() {
   if (!bar || bar.isDestroyed()) return;
   if (visibility) visibility.parked = false;
-  dictation?.invalidate();
-  if (busy && live?.pilot) {
+  if (!busy || !autonomous()) dictation?.invalidate();
+  if (busy && live?.pilot && !autonomous()) {
     live.interrupt();
     finish(tr("Paused · Add instructions or resume"));
   }
@@ -589,14 +609,28 @@ function finish(message) {
 }
 const cursor = () =>
   driver.hypr ? driver.cursor() : screen.getCursorScreenPoint();
-let monitor;
+const takeover = () => inputReason(driver, !autonomous() && bar.isFocused());
+let monitor, waitingInput;
 function disarm() {
   clearInterval(monitor);
   monitor = null;
+  const input = waitingInput;
+  waitingInput = null;
+  return input;
 }
 function arm() {
   disarm();
-  const moved = watchMovement(config.pointerMode);
+  const mode = pointerMode(config.pointerMode);
+  const moved = watchMovement(mode);
+  // Carry the same click baseline into execution, even if the reply
+  // arrives before the first timer tick.
+  const clicks = watchClicks(driver);
+  waitingInput = {
+    motion: usesSmartMovement(mode) ? moved : undefined,
+    clicks,
+  };
+  if (usesSmartMovement(mode) && !driver.hypr) moved(cursor());
+  const armed = performance.now();
   let reading = false;
   const id = (monitor = setInterval(
     async () => {
@@ -621,18 +655,18 @@ function arm() {
           return;
         }
       }
-      if (
-        moved(current) ||
-        driver.typing() ||
-        driver.physicalClick?.() ||
-        bar.isFocused()
-      ) {
+      // Keep the original first input check clear of the submit keystroke.
+      const reason =
+        (clicks?.changed() && clickPause) ||
+        (performance.now() - armed >= 40 && takeover()) ||
+        (moved(current) && movementPause);
+      if (reason) {
         dictation?.invalidate();
         live?.interrupt();
-        finish(tr("Paused · You took control"));
+        finish(tr(reason));
       }
     },
-    driver.hypr ? 140 : 45,
+    driver.hypr ? 140 : usesSmartMovement(mode) ? 24 : 45,
   ));
 }
 let requestId = 0;
@@ -721,22 +755,19 @@ async function openInForeground(name, token) {
   if (executing === token || reviewing())
     throw Error("Paused · Another action is pending.");
   const start = screen.getCursorScreenPoint();
-  const check = () => {
-    if (token !== epoch) throw Error("Cancelled");
-    if (
-      driver.typing() ||
-      driver.physicalClick() ||
-      movedDuringAction(
-        config.pointerMode,
-        start,
-        screen.getCursorScreenPoint(),
-      )
-    )
-      throw Error("Paused · You took control");
-  };
+  const inspect = actionGuard({
+    mode: pointerMode(config.pointerMode),
+    point: cursor,
+    checkContext() {
+      if (token !== epoch) throw Error("Cancelled");
+    },
+    // The bar owns focus until Windows transfers it to the requested app.
+    taken: () => inputReason(driver, false),
+  });
+  const check = () => inspect(start);
   status(tr("Open") + " · " + name);
   const win = await activateApp(entry, target, shell, scope.api, check);
-  check();
+  await check();
   clearStaleBarFocus();
   win.check();
   return win;
@@ -771,11 +802,20 @@ async function openProgram(name, document) {
   await launch(installed.require(name), document, shell);
 }
 let executing;
-async function act(steps, localOnly = false, fromProvider = false, metrics) {
+async function act(
+  steps,
+  localOnly = false,
+  fromProvider = false,
+  metrics,
+  revision,
+) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
+  const progress = { completed: 0 };
   try {
+    if (revision !== undefined && revision !== displayRevision)
+      throw new Reobserve();
     if (scoped()) validateScope(steps);
     const batch = plan(steps, {
       local: localOnly,
@@ -810,13 +850,26 @@ async function act(steps, localOnly = false, fromProvider = false, metrics) {
       await release();
       if (token !== epoch) throw Error("Cancelled");
     }
-    return await execute(steps, batch.direct, metrics);
+    return await execute(steps, batch.direct, metrics, revision, progress);
+  } catch (error) {
+    if (error instanceof Reobserve && revision !== undefined && token === epoch)
+      return (
+        error.message +
+        " Completed steps: " +
+        progress.completed +
+        "/" +
+        steps.length +
+        (progress.partial
+          ? ", characters entered in next step: " + progress.partial
+          : "")
+      );
+    throw error;
   } finally {
     if (executing === token) executing = undefined;
   }
 }
-async function execute(steps, localOnly, metrics) {
-  disarm();
+async function execute(steps, localOnly, metrics, revision, progress) {
+  const { motion, clicks = watchClicks(driver) } = disarm() ?? {};
   if (!localOnly) shortcuts.reset();
   const token = epoch;
   const bounds = scoped()
@@ -826,25 +879,54 @@ async function execute(steps, localOnly, metrics) {
       : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let document;
-  let last = await cursor(),
+  let postedFrom,
+    last = motion?.origin ?? (await cursor()),
     result = "";
-  const check = async (reviewed = false) => {
-    const current = await cursor();
-    if (reviewed) last = current;
-    if (scoped()) scope.check();
-    if (token !== epoch) throw Error("Cancelled");
-    if (
-      movedDuringAction(mode, last, current) ||
-      bar.isFocused() ||
-      driver.typing() ||
-      (windows && driver.physicalClick())
-    )
-      throw Error("Paused · You took control");
+  const move = (p) =>
+    driver.move(mac || driver.hypr ? p : screen.dipToScreenPoint(p));
+  const inspect = actionGuard({
+    mode,
+    motion,
+    clicks,
+    point: cursor,
+    move,
+    alignPhysical: windows
+      ? (target, settled) =>
+          alignWindowsPointer(target, screen, driver, mode, settled)
+      : undefined,
+    checkContext() {
+      if (token !== epoch) throw Error("Cancelled");
+      if (scoped()) scope.check();
+      if (revision !== undefined && revision !== displayRevision)
+        throw new Reobserve();
+    },
+    taken: takeover,
+  });
+  const check = async (reviewed = false, align = false) => {
+    if (reviewed) {
+      clicks?.acknowledge();
+      last = await cursor();
+    }
+    const current = await inspect(last, { align, postedFrom });
+    postedFrom = undefined;
+    return current;
+  };
+  const wait = async (ms) => {
+    if (!usesSmartMovement(mode) || driver.hypr) return delay(ms);
+    const end = performance.now() + ms;
+    do {
+      await delay(Math.min(24, end - performance.now()));
+      await check();
+    } while (performance.now() < end);
   };
   for (const [index, step] of steps.entries()) {
+    progress.completed = index;
+    progress.partial = 0;
     let s = step;
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
+    if (revision !== undefined && revision !== displayRevision)
+      throw new Reobserve();
     const pointerInput = a.includes("click") || a === "scroll";
     if (!["label", "line", "box", "open", "create_text", "record"].includes(a))
       await check();
@@ -865,9 +947,10 @@ async function execute(steps, localOnly, metrics) {
       visualInput() &&
       (s.deletion || (a === "press" && destructive(s.text)))
     ) {
-      if (!(await approveDeletion(s.deletion || s.text)))
+      if (!(await approveDeletion(s.deletion || s.text, clicks?.acknowledge)))
         throw Error("Deletion cancelled");
-      await check(true);
+      last = await cursor();
+      await check();
     }
     const before = localOnly ? {} : await guard.before(s, check);
     if (token !== epoch) throw Error("Cancelled");
@@ -944,7 +1027,7 @@ async function execute(steps, localOnly, metrics) {
       continue;
     }
     if (a === "wait") {
-      await delay(400);
+      await wait(400);
       continue;
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
@@ -968,21 +1051,14 @@ async function execute(steps, localOnly, metrics) {
             ) || 1
           : 1;
       for (let i = 1; i <= frames; i++) {
-        await check();
+        const previous = await check();
         last = {
           x: Math.round(start.x + ((p.x - start.x) * i) / frames),
           y: Math.round(start.y + ((p.y - start.y) * i) / frames),
         };
-        await driver.move(
-          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
-        );
+        await move(last);
+        if (mac) postedFrom = previous;
         if (windows) tracePointer(last, "move");
-        // macOS applies a posted move asynchronously: wait for it to land so
-        // a move still in flight is not read as the user taking the pointer.
-        if (mac)
-          await settlePointer(mode, last, cursor, {
-            live: () => token === epoch,
-          });
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
@@ -997,11 +1073,8 @@ async function execute(steps, localOnly, metrics) {
       await check();
     }
     if (a.includes("click")) {
-      if (!localOnly) {
-        await guard.recheck(before, s);
-        await check();
-      }
-      if (windows) alignWindowsPointer(last, screen, driver, mode);
+      if (!localOnly) await guard.recheck(before, s);
+      await check(false, true);
       if (scoped()) scope.check(last);
       await driver.click(
         last,
@@ -1011,13 +1084,13 @@ async function execute(steps, localOnly, metrics) {
     }
     if (windows && a.includes("click")) tracePointer(last, "click");
     if (a === "scroll") {
-      await check();
-      if (windows) alignWindowsPointer(last, screen, driver, mode);
+      await check(false, true);
       if (scoped()) scope.check(last);
       await driver.scroll(s.dy);
       if (windows) tracePointer(last, "scroll", s.dy);
     }
     if (a === "press") {
+      await check();
       const suspendEscape =
         !mac &&
         s.text.trim().toLowerCase() === "escape" &&
@@ -1033,16 +1106,28 @@ async function execute(steps, localOnly, metrics) {
       for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
         await check();
         await driver.type(chunk);
-        await delay(12);
+        progress.partial += Array.from(chunk).length;
+        // Keep our own Quartz key event outside the typing detector's 32 ms window.
+        await delay(mac && usesSmartMovement(mode) ? 36 : 12);
       }
     }
-    if (!localOnly) await delay(config.slow ? 250 : 55);
+    // The input is already dispatched. A display change during the monitored
+    // pause must not tell the next visual plan to repeat it.
+    progress.completed = index + 1;
+    progress.partial = 0;
+    if (!localOnly) {
+      const pause = config.slow ? 250 : 55;
+      if (a === "press" && mac && usesSmartMovement(mode)) {
+        await delay(36);
+        await wait(pause - 36);
+      } else await wait(pause);
+    }
     await verify();
     if (guard.unverified) break;
   }
   return result;
 }
-async function approveDeletion(detail) {
+async function approveDeletion(detail, acknowledge) {
   const token = epoch;
   const { response } = await dialog.showMessageBox({
     type: "warning",
@@ -1053,6 +1138,7 @@ async function approveDeletion(detail) {
     cancelId: 0,
   });
   if (response !== 1 || token !== epoch) return false;
+  acknowledge?.();
   await release();
   await delay(100);
   return token === epoch;
@@ -1082,13 +1168,17 @@ function windowsPilotDriver(firstWindow) {
       driver.move(screen.dipToScreenPoint(point));
       tracePointer(point, "move");
     },
-    click(point, button, count) {
+    alignPhysical(point, settled) {
+      checkPoint(point);
       alignWindowsPointer(
         point,
         screen,
         driver,
         pointerMode(config.pointerMode),
+        settled,
       );
+    },
+    click(point, button, count) {
       checkPoint(point);
       driver.click(point, button, count);
       tracePointer(point, "click");
@@ -1118,6 +1208,7 @@ function windowsPilotDriver(firstWindow) {
 function pilotEnvironment(prepare) {
   return {
     options: config.pilot,
+    displayRevision: () => displayRevision,
     capture: scoped()
       ? new WindowCapture(scope)
       : new Capture({ screen, capturer: desktopCapturer }),
@@ -1133,6 +1224,7 @@ function pilotEnvironment(prepare) {
         throw Error("Allow Accessibility in Settings to control apps.");
       return {
         driver: windows ? windowsPilotDriver(this.firstWindow) : driver,
+        postedMoves: mac,
         ...(windows && {
           smoothClicks: true,
           validate: scoped() ? validateScope : undefined,
@@ -1142,8 +1234,7 @@ function pilotEnvironment(prepare) {
         }),
         bounds: display.bounds,
         point: () => screen.getCursorScreenPoint(),
-        taken: () =>
-          bar.isFocused() || driver.typing() || driver.physicalClick?.(),
+        taken: takeover,
         mode: pointerMode(config.pointerMode),
         speed: config.slow ? "deliberate" : pilotOptions(config.pilot).speed,
         mark: (s) => mark(s, display.bounds),
@@ -1205,7 +1296,7 @@ function connect(preparedKey) {
         ? WindowsGateway
         : CustomGateway,
   }[mode];
-  let settled;
+  let settled, frameRevision, capturedRevision;
   function prepare() {
     if (!windows && visibility.park()) {
       tray.setToolTip(
@@ -1243,6 +1334,7 @@ function connect(preparedKey) {
         }
       : {}),
     translate: tr,
+    autonomous,
     changeGate: () => new ChangeGate(sample),
     prepare,
     provider: mode,
@@ -1265,10 +1357,14 @@ function connect(preparedKey) {
       .join("\n"),
     cancel,
     shortcuts,
-    observe: (frame, share = true) =>
-      Client.visualDesktop
+    observe: (frame, share = true) => {
+      // A continuous video provider can capture between tool calls. Bind its
+      // plan to the observed frame, not the next background capture.
+      frameRevision = capturedRevision;
+      return Client.visualDesktop
         ? guard.observePixels(frame, visualInput() && !previewing())
-        : guard.observe(frame, share && config.shareControls === true),
+        : guard.observe(frame, share && config.shareControls === true);
+    },
     point: (text) => guard.point(text, config.language),
     act: (steps, localOnly, metrics) => {
       if (live !== client) throw Error("Cancelled");
@@ -1277,6 +1373,7 @@ function connect(preparedKey) {
         !!localOnly && !steps.some((s) => needsReview(s)),
         Client !== DeepSeek,
         Client === DeepSeek ? metrics : undefined,
+        frameRevision,
       );
     },
     done(message) {
@@ -1314,12 +1411,27 @@ function connect(preparedKey) {
       await settled;
       if (token !== epoch || reviewing()) return "";
       const count = reviewCount();
-      const frame =
-        (!Client.visualDesktop && background !== true && guard.takeFrame()) ||
-        (await media("frame"));
-      return token === epoch && count === reviewCount() && !reviewing()
-        ? frame
-        : "";
+      while (token === epoch && count === reviewCount() && !reviewing()) {
+        const revision = displayRevision;
+        let frame;
+        try {
+          frame =
+            (!Client.visualDesktop &&
+              background !== true &&
+              guard.takeFrame()) ||
+            (await media("frame"));
+        } catch (error) {
+          if (revision !== displayRevision) continue;
+          throw error;
+        }
+        if (revision !== displayRevision) continue;
+        if (token !== epoch || count !== reviewCount() || reviewing())
+          return "";
+        capturedRevision = revision;
+        if (background !== true) frameRevision = revision;
+        return frame;
+      }
+      return "";
     },
     arm,
   });
@@ -1935,11 +2047,15 @@ else
           ui("desktopPermissions", true);
       }
     });
-    screen.on("display-metrics-changed", () => {
+    const refreshDisplay = () => {
       if (bar.isDestroyed()) return;
-      if (busy || reviewing()) stop(tr("Display changed. Ask again."));
+      displayRevision++;
+      guard.takeFrame(); // Never reuse an image cached under the previous layout.
       position(bar.getBounds().height);
-    });
+    };
+    screen.on("display-metrics-changed", refreshDisplay);
+    screen.on("display-added", refreshDisplay);
+    screen.on("display-removed", refreshDisplay);
     bar.once("ready-to-show", show);
     bar.on("closed", () => {
       cleanup();

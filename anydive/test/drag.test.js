@@ -9,6 +9,7 @@ function desktop(interrupt) {
   let pointer = { x: 20, y: 20 },
     clicked = false;
   const types = [];
+  const buttons = { 1: 0, 3: 0 };
   const lib = {
     func(name) {
       if (name === "CGEventCreateMouseEvent")
@@ -19,6 +20,12 @@ function desktop(interrupt) {
           pointer = p;
           if ((tap === 0 && [1, 3].includes(type)) || (interrupt && type === 6))
             clicked = true;
+        };
+      if (name.includes("CounterForEventType"))
+        return (state, type) => {
+          assert.equal(state, 1);
+          assert.ok(Object.hasOwn(buttons, type));
+          return buttons[type];
         };
       if (name.includes("SecondsSinceLastEventType"))
         return (state, type) =>
@@ -41,6 +48,7 @@ function desktop(interrupt) {
   const driver = module.exports;
   return {
     types,
+    buttons,
     driver,
     bounds: { x: 0, y: 0, width: 1000, height: 1000 },
     point: () => pointer,
@@ -80,3 +88,43 @@ for (const command of ["drag 240,100", "down\nmove 240,100\nup"]) {
     },
   );
 }
+
+test("Both HID buttons interrupt across the model-to-action handoff, even without motion", async () => {
+  const { watchClicks } = require("../app/input-guard");
+  for (const button of [1, 3]) {
+    const ctx = desktop(false);
+    ctx.mode = "smart";
+    ctx.clicks = watchClicks(ctx.driver);
+    ctx.buttons[button]++;
+    assert.equal(ctx.driver.physicalClick(), false);
+    await assert.rejects(
+      execute(parse("click"), ctx, new AbortController().signal, {
+        completed: 0,
+      }),
+      /Mouse click detected/,
+    );
+    assert.deepEqual(ctx.types, []);
+  }
+});
+
+test("An approval acknowledges only its own click, not a subsequent intervention", async () => {
+  for (const extra of [false, true]) {
+    const ctx = desktop(false);
+    ctx.mode = "smart";
+    ctx.approve = async (_description, acknowledge) => {
+      ctx.buttons[1]++;
+      acknowledge();
+      if (extra) ctx.buttons[3]++;
+      return true;
+    };
+    const task = execute(
+      parse('delete "file"\nclick'),
+      ctx,
+      new AbortController().signal,
+      { completed: 0 },
+    );
+    if (extra) await assert.rejects(task, /Mouse click detected/);
+    else await task;
+    assert.deepEqual(ctx.types, extra ? [] : [5, 1, 2]);
+  }
+});

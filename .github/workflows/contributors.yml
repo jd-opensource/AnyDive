@@ -1,0 +1,46 @@
+name: Update contributors
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 09:17 in Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-contributors
+
+jobs:
+  update:
+    if: github.repository == 'jd-opensource/AnyDive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Refresh contributor tables
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            # Start from the latest main each time so concurrent edits survive.
+            git fetch --no-tags --depth=1 origin refs/heads/main
+            git switch --detach FETCH_HEAD
+            python3 .github/scripts/update_contributors.py
+            git add -- README.md README_zh.md
+            if git diff --cached --quiet; then
+              echo "Contributor tables are up to date."
+              exit 0
+            fi
+            git diff --cached --check
+            git commit -m "docs: update AnyDive contributors"
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            echo "Push attempt $attempt failed."
+          done
+          exit 1

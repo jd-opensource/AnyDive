@@ -88,6 +88,9 @@ function quartz() {
   const idle = lib.func(
     "double CGEventSourceSecondsSinceLastEventType(int, uint32_t)",
   );
+  const count = lib.func(
+    "uint32_t CGEventSourceCounterForEventType(int, uint32_t)",
+  );
   const sessionTap = 1;
   const emit = (e, pid, tap = 0) => {
     try {
@@ -105,6 +108,9 @@ function quartz() {
   return {
     requestScreen: () => lib.func("bool CGRequestScreenCaptureAccess(void)")(),
     typing: () => idle(1, 10) < 0.032,
+    // HID left/right button downs persist across polling gaps. Our generated
+    // pointer events enter downstream at the session tap.
+    clickCount: () => count(1, 1) + count(1, 3),
     physicalClick: () => Math.min(idle(1, 1), idle(1, 3)) < 0.035,
     move: (p, dragging = false) =>
       emit(pointer(dragging ? 6 : 5, p, 0), undefined, sessionTap),

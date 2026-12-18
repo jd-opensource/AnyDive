@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.2/AnyDive-0.1.0-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Preview-2458B5?style=for-the-badge&amp;logoColor=white" alt="Download Windows x64 preview"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Robot%20demos-3454F5?style=for-the-badge" alt="Explore the robot demos"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat%20group-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Join the AnyDive WeChat group"></a>
@@ -69,7 +69,7 @@ See the [Windows guide](anydive/docs/windows.md) for microphone setup, capture s
 
 ## AnyDive for Mac
 
-1. Download the [macOS disk image](https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg). Open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
+1. Download the [macOS disk image](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg). Open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
 2. Open **Settings → Connection**. To use the OpenAI API, select **OpenAI-compatible API**, set the base URL to `https://api.openai.com/v1`, and enter your API key and the ID of a vision model you can access. Click **Save changes**. To switch to Simplified Chinese, go to **Preferences → Interface language**.
 3. Under **Permissions**, allow **Screen capture** so AnyDive can see the screen and **Accessibility** so it can use the keyboard and mouse. Click **Recheck**. Only voice commands need microphone access.
 4. Turn on **Vision** in the floating bar. **Preview** shows the plan. Switch to **Control** to run it. Try “Open Calculator and multiply 37 by 16.” You should see **592**.
@@ -280,11 +280,16 @@ Use the `.venv` created above from the repository root. The first command tests 
   <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="320" alt="WeChat QR code for AnyDive Discussion Group 2"></a>
 </p>
 
-## Contributors
+## Star Trend
 
-JoyAI Team, Shuai Dong, Haiyuan Wan, Yongfu Zhu, Wenzheng Chang, Ji Zhao, Caoyuan Ma, Taiqiang Wu, Xuehui Wang, Wenqi Shao (Lead), Jiaqi Wang
-
-Corresponding to: shaowenqi.6@jd.com, wangjiaqi@jd.com
+<p align="center">
+  <a href="https://www.star-history.com/?repos=jd-opensource%2FAnyDive&amp;type=date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=jd-opensource/AnyDive&amp;type=date&amp;theme=dark">
+      <img src="https://api.star-history.com/chart?repos=jd-opensource/AnyDive&amp;type=date" alt="Cumulative GitHub stars for AnyDive over time" width="800">
+    </picture>
+  </a>
+</p>
 
 ## Acknowledgments
 
@@ -293,3 +298,26 @@ Thank you to the creators and contributors of [OpenSky](https://github.com/saadk
 ## Development and licenses
 
 [AnyDive desktop source](anydive/) · [Android remote control](mobile_anydive/README.md) · [Simulation benchmarks and scoring](benchmarks/README.md) · [Desktop license](anydive/LICENSE) · [Third-party notices](anydive/NOTICE.md) · [Simulation asset notices](benchmarks/NOTICE)
+
+## Contributors
+
+JoyAI Team, Shuai Dong, Haiyuan Wan, Yongfu Zhu, Wenzheng Chang, Ji Zhao, Caoyuan Ma, Taiqiang Wu, Xuehui Wang, Wenqi Shao (Lead), Jiaqi Wang
+
+Corresponding to: shaowenqi.6@jd.com, wangjiaqi@jd.com
+
+Thank you to everyone who contributes code, tests, and documentation to AnyDive. [View all contributors](https://github.com/jd-opensource/AnyDive/graphs/contributors)
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/XD111ds"><img src="https://github.com/XD111ds.png?size=128" width="64" height="64" alt="XD111ds"><br><sub><b>XD111ds</b></sub></a></td>
+    <td align="center"><a href="https://github.com/AmberHeart"><img src="https://github.com/AmberHeart.png?size=128" width="64" height="64" alt="AmberHeart"><br><sub><b>AmberHeart</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Miles629"><img src="https://github.com/Miles629.png?size=128" width="64" height="64" alt="Miles629"><br><sub><b>Miles629</b></sub></a></td>
+    <td align="center"><a href="https://github.com/haiyuanwan"><img src="https://github.com/haiyuanwan.png?size=128" width="64" height="64" alt="haiyuanwan"><br><sub><b>haiyuanwan</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wqshao126"><img src="https://github.com/wqshao126.png?size=128" width="64" height="64" alt="wqshao126"><br><sub><b>wqshao126</b></sub></a></td>
+    <td align="center"><a href="https://github.com/huiserwang"><img src="https://github.com/huiserwang.png?size=128" width="64" height="64" alt="huiserwang"><br><sub><b>huiserwang</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Egbertjing"><img src="https://github.com/Egbertjing.png?size=128" width="64" height="64" alt="Egbertjing"><br><sub><b>Egbertjing</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wangxf1987"><img src="https://github.com/wangxf1987.png?size=128" width="64" height="64" alt="wangxf1987"><br><sub><b>wangxf1987</b></sub></a></td>
+  </tr>
+</table>
+<!-- contributors:end -->

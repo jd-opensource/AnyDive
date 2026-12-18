@@ -113,6 +113,30 @@ test("static localization updates text and ARIA, but not option values or script
   }
 });
 
+test("localization picks up text rendered after the first pass and stays reversible", () => {
+  const label = { data: "", parentElement: { closest: () => null } };
+  const doc = {
+    documentElement: {},
+    body: {},
+    createTreeWalker: () => {
+      let done = false;
+      return { nextNode: () => (done ? null : ((done = true), label)) };
+    },
+    querySelectorAll: () => [],
+  };
+  translateDocument(doc, "en");
+  label.data = "Settings";
+  translateDocument(doc, "zh-Hans");
+  assert.equal(label.data, "设置");
+  translateDocument(doc, "zh-Hans");
+  assert.equal(label.data, "设置");
+  translateDocument(doc, "en");
+  assert.equal(label.data, "Settings");
+  label.data = "Start voice";
+  translateDocument(doc, "zh-Hans");
+  assert.equal(label.data, "启动语音");
+});
+
 test("default interface is English and independent of command language", () => {
   const { saveConfig } = require("../app/providers");
   const form = {

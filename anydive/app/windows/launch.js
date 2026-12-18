@@ -42,11 +42,11 @@ async function activateApp(entry, target, shell, api, check) {
     const handle = api.active();
     if (matches(handle) && api.bounds(handle)) return handle;
   };
-  check();
+  await check();
   let handle = current();
   if (!handle) {
+    await check();
     const existing = [...api.windows()].filter(matches);
-    check();
     if (existing.length) {
       if (
         new Set(existing.map((h) => api.pid(h))).size !== 1 ||
@@ -62,7 +62,7 @@ async function activateApp(entry, target, shell, api, check) {
     }
     for (let i = 0; i < 60; i++) {
       await delay(50);
-      check();
+      await check();
       handle = current();
       if (handle) break;
     }

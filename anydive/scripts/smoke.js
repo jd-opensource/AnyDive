@@ -265,10 +265,7 @@ app
       await run('anydive.invoke("settings").then(p=>p.shareControls)'),
       false,
     );
-    assert.equal(
-      await run('$("pointerMode").value'),
-      process.platform === "win32" ? "standard" : "sensitive",
-    );
+    assert.equal(await run('$("pointerMode").value'), "autonomous");
     await run(
       '$("pointerMode").value="controller"; $("pointerMode").onchange()',
     );
@@ -739,10 +736,59 @@ app
       offset = 17;
       items = null;
       await send("screenshot");
-      await check('$("answer").textContent==="Paused · You took control"');
+      await check('$("answer").textContent==="Paused · Pointer moved"');
       assert.equal(items, null);
       console.log(
         "Controller drift accepted and deliberate takeover stopped input",
+      );
+      await run('anydive.invoke("pointerMode", "smart")');
+      firstRead = true;
+      offset = 40;
+      await send("screenshot");
+      await check('$("answer").textContent==="Screenshot copied"');
+      assert.ok(items);
+      firstRead = true;
+      offset = 120;
+      items = null;
+      await send("screenshot");
+      await check('$("answer").textContent==="Paused · Pointer moved"');
+      assert.equal(items, null);
+      console.log("Smart resumed a bump and paused a large movement");
+      await run('anydive.invoke("pointerMode", "autonomous")');
+      firstRead = true;
+      offset = 40;
+      await send("screenshot");
+      await check('$("answer").textContent==="Screenshot copied"');
+      assert.ok(items);
+      items = null;
+      firstRead = true;
+      offset = 120;
+      await send("screenshot");
+      await check('$("answer").textContent==="Paused · Pointer moved"');
+      assert.equal(items, null);
+      if (driver) {
+        offset = 0;
+        const click = driver.physicalClick;
+        try {
+          driver.physicalClick = () => true;
+          await send("screenshot");
+          await check(
+            '$("answer").textContent==="Paused · Mouse click detected"',
+          );
+          assert.equal(items, null);
+          driver.physicalClick = () => false;
+          driver.typing = () => true;
+          await send("screenshot");
+          await check(
+            '$("answer").textContent==="Paused · Keyboard input detected"',
+          );
+          assert.equal(items, null);
+        } finally {
+          driver.physicalClick = click;
+        }
+      }
+      console.log(
+        "Autonomous resumed a bump and paused for movement, clicks and typing",
       );
     } finally {
       screen.getCursorScreenPoint = originalCursor;
@@ -949,17 +995,157 @@ app
               stopKey = null;
             };
             driver.typing = () => false;
-            driver.press = (key) => {
-              assert.equal(key, "escape");
-              assert.equal(typeof stopKey, "function");
-              presses++;
-            };
             bar.hide();
+            const savedCount = driver.clickCount;
+            const savedCursor = screen.getCursorScreenPoint;
+            try {
+              let clicks = 0,
+                x = 0;
+              driver.clickCount = () => clicks;
+              screen.getCursorScreenPoint = () => ({ x, y: 0 });
+              DeepSeekVision.prototype.ask = async function (kind) {
+                this.arm();
+                this.status("Thinking…");
+                if (kind === "motion") x += 120;
+                if (kind === "button") clicks++;
+                if (kind === "key") driver.typing = () => true;
+              };
+              for (const [kind, reason] of [
+                ["motion", "Pointer moved"],
+                ["button", "Mouse click detected"],
+                ["key", "Keyboard input detected"],
+              ]) {
+                await send(kind);
+                await check(
+                  '!busy && $("answer").textContent==="Paused · ' +
+                    reason +
+                    '"',
+                );
+              }
+              console.log(
+                "Autonomous paused on movement, a short click and typing during inference",
+              );
+            } finally {
+              driver.clickCount = savedCount;
+              screen.getCursorScreenPoint = savedCursor;
+              driver.typing = () => false;
+            }
             DeepSeekVision.prototype.ask = async function () {
               this.observe("synthetic");
               await this.act([{ action: "press", text: "escape" }]);
               this.status("Waiting after Escape");
             };
+            // Drive the real DeepSeek loop with synthetic captures and responses.
+            // The first plan uses the old layout. The second is interrupted
+            // after one key. The third must see progress, not replay that key.
+            const { desktopCapturer, systemPreferences } = require("electron");
+            const getSources = desktopCapturer.getSources;
+            const getStatus = systemPreferences.getMediaAccessStatus;
+            const synthetic = DeepSeekVision.prototype.ask;
+            let reads = 0,
+              responses = 0;
+            try {
+              systemPreferences.getMediaAccessStatus = (what) =>
+                what === "screen"
+                  ? "granted"
+                  : getStatus.call(systemPreferences, what);
+              desktopCapturer.getSources = async () => [
+                {
+                  thumbnail: {
+                    isEmpty: () => false,
+                    toJPEG: () => Buffer.from("image" + ++reads),
+                  },
+                },
+              ];
+              driver.typing = () => false;
+              driver.press = (key) => {
+                assert.equal(key, "tab");
+                presses++;
+                screen.emit(
+                  "display-metrics-changed",
+                  {},
+                  screen.getPrimaryDisplay(),
+                  ["scaleFactor"],
+                );
+              };
+              DeepSeekVision.prototype.ask = async function (text) {
+                const original = this.request;
+                this.request = async (_, init) => {
+                  const body = JSON.parse(init.body);
+                  const i = ++responses;
+                  assert.equal(reads, i);
+                  if (i === 1) {
+                    screen.emit(
+                      "display-metrics-changed",
+                      {},
+                      screen.getPrimaryDisplay(),
+                      ["workArea"],
+                    );
+                    await wait(85);
+                  } else {
+                    assert.match(
+                      body.messages.at(-2).content,
+                      /Display changed/,
+                    );
+                    assert.match(
+                      body.messages.at(-2).content,
+                      i === 2
+                        ? /Completed steps: 0\/1/
+                        : /Completed steps: 1\/2/,
+                    );
+                  }
+                  const message =
+                    i === 3
+                      ? { content: "Replanned visually" }
+                      : {
+                          tool_calls: [
+                            {
+                              id: "display-" + i,
+                              type: "function",
+                              function: {
+                                name: "desktop",
+                                arguments: JSON.stringify({
+                                  steps:
+                                    i === 1
+                                      ? [{ action: "press", text: "enter" }]
+                                      : [
+                                          { action: "press", text: "tab" },
+                                          { action: "press", text: "enter" },
+                                        ],
+                                }),
+                              },
+                            },
+                          ],
+                        };
+                  return Response.json({ choices: [{ message }] });
+                };
+                try {
+                  await ask.call(this, text);
+                } finally {
+                  this.request = original;
+                }
+              };
+              await send("continue after display changes");
+              await check(
+                '!busy && $("answer").textContent==="Replanned visually"',
+              );
+              assert.equal(presses, 1);
+              assert.equal(responses, 3);
+              console.log(
+                "DeepSeek resumed twice after display changes, with no stale or duplicate key",
+              );
+            } finally {
+              desktopCapturer.getSources = getSources;
+              systemPreferences.getMediaAccessStatus = getStatus;
+              DeepSeekVision.prototype.ask = synthetic;
+              driver.typing = () => false;
+              driver.press = (key) => {
+                assert.equal(key, "escape");
+                assert.equal(typeof stopKey, "function");
+                presses++;
+              };
+              presses = 0;
+            }
             await send("test escape");
             await check(
               '$("answer").textContent==="Waiting after Escape" && busy',
@@ -1075,6 +1261,9 @@ app
         Transport.prototype.warm = function () {
           warmed = this;
         };
+        // Use one simulated pointer across arm(), streamed actions and the
+        // final batch. Mixing real and fake coordinates mimics a takeover.
+        screen.getCursorScreenPoint = () => ({ x: 1, y: 2 });
         const events = [];
         OpenAIResponses.prototype.ask = async function (text) {
           assert(this.pilot);
@@ -1093,7 +1282,7 @@ app
               type: (t) => events.push(t),
               press: (k) => events.push(k),
             },
-            point: () => ({ x: 1, y: 2 }),
+            point: screen.getCursorScreenPoint,
             taken: () => false,
             approve: () => assert.fail("Unexpected confirmation"),
           });
@@ -1154,7 +1343,7 @@ app
               if (text === "barge") {
                 this.pilot.env.controls = () => ({
                   driver: { press: (k) => events.push(k) },
-                  point: () => ({ x: 0, y: 0 }),
+                  point: screen.getCursorScreenPoint,
                   taken: () => false,
                 });
                 this.pilot.wire.send = async () => ({
@@ -1215,6 +1404,7 @@ app
             ipcMain.emit("stop", {});
           }
         } finally {
+          screen.getCursorScreenPoint = originalCursor;
           Transport.prototype.warm = warm;
           OpenAIResponses.prototype.ask = original;
           bar.showInactive();

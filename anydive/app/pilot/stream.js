@@ -14,7 +14,8 @@ const early = new Set([
   "sleep",
 ]);
 class CommandStream {
-  constructor(pilot, signal, times, frame) {
+  constructor(pilot, signal, times, frame, revision) {
+    this.revision = revision;
     this.pilot = pilot;
     this.abort = new AbortController();
     this.signal = AbortSignal.any([signal, this.abort.signal]);
@@ -72,10 +73,10 @@ class CommandStream {
         const { env, c } = pilot;
         const start = performance.now();
         try {
-          env.disarm();
+          const inputWatch = env.disarm();
           await (env.execute || execute)(
             [step],
-            pilot.controls(env.capture.display),
+            pilot.controls(env.capture.display, inputWatch, this.revision),
             signal,
             this.receipt,
           );

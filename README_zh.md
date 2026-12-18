@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20macOS%20%E7%89%88-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="下载 AnyDive macOS 版"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20macOS%20%E7%89%88-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="下载 AnyDive macOS 版"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.2/AnyDive-0.1.0-win-x64-Setup.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E9%A2%84%E8%A7%88%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="下载 Windows x64 预览版"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%E6%9C%BA%E5%99%A8%E4%BA%BA%E6%BC%94%E7%A4%BA-3454F5?style=for-the-badge" alt="体验机器人演示"></a>
   <a href="#community"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E4%BA%A4%E6%B5%81%E7%BE%A4-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="加入 AnyDive 微信交流群"></a>
@@ -69,7 +69,7 @@ AnyDive 把 **CUA（Computer-Use Agent，电脑操作智能体）** 和 **RUA（
 
 ## AnyDive macOS
 
-1. 下载 [macOS 安装包（DMG）](https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg)，打开磁盘映像并把 **AnyDive** 拖进「应用程序」。这份开发包采用临时签名，尚未经过 Apple 公证，更新后系统可能要求重新授权。
+1. 下载 [macOS 安装包（DMG）](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg)，打开磁盘映像并把 **AnyDive** 拖进「应用程序」。这份开发包采用临时签名，尚未经过 Apple 公证，更新后系统可能要求重新授权。
 2. 进入 **Settings → Connection**。使用 OpenAI 官方 API 时，选择 **OpenAI-compatible API**，基础地址填 `https://api.openai.com/v1`，输入自己的 API 密钥和可用的视觉模型 ID，点击 **Save changes**。在 **Preferences → Interface language** 可切换简体中文。
 3. 进入 **Permissions**，按需允许屏幕录制和辅助功能，再点 **Recheck**。前者用于看屏，后者用于键鼠操作。只有使用语音时才需要麦克风。
 4. 在悬浮栏开启 **Vision**。**Preview** 只显示计划，切到 **Control** 才会执行。试着输入「打开计算器，计算 37 × 16」，检查结果是否为 **592**。
@@ -280,11 +280,16 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
   <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="320" alt="AnyDive 交流群 2 微信入群二维码"></a>
 </p>
 
-## 贡献者
+## Star 趋势
 
-JoyAI Team, Shuai Dong、Haiyuan Wan、Yongfu Zhu、Wenzheng Chang、Ji Zhao、Caoyuan Ma、Taiqiang Wu、Xuehui Wang、Wenqi Shao（Lead）、Jiaqi Wang
-
-通讯邮箱：shaowenqi.6@jd.com、wangjiaqi@jd.com
+<p align="center">
+  <a href="https://www.star-history.com/?repos=jd-opensource%2FAnyDive&amp;type=date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=jd-opensource/AnyDive&amp;type=date&amp;theme=dark">
+      <img src="https://api.star-history.com/chart?repos=jd-opensource/AnyDive&amp;type=date" alt="AnyDive 在 GitHub 上的累计 Star 数量变化" width="800">
+    </picture>
+  </a>
+</p>
 
 ## 致谢
 
@@ -293,3 +298,26 @@ JoyAI Team, Shuai Dong、Haiyuan Wan、Yongfu Zhu、Wenzheng Chang、Ji Zhao、C
 ## 开发与许可
 
 [AnyDive 桌面源码](anydive/) · [Android 远程设备控制](mobile_anydive/README.md) · [仿真评测与评分](benchmarks/README.md) · [桌面端许可](anydive/LICENSE) · [第三方组件](anydive/NOTICE_zh.md) · [仿真资源声明](benchmarks/NOTICE)
+
+## 贡献者
+
+JoyAI Team, Shuai Dong、Haiyuan Wan、Yongfu Zhu、Wenzheng Chang、Ji Zhao、Caoyuan Ma、Taiqiang Wu、Xuehui Wang、Wenqi Shao（Lead）、Jiaqi Wang
+
+通讯邮箱：shaowenqi.6@jd.com、wangjiaqi@jd.com
+
+感谢每一位为 AnyDive 编写代码、参与测试和完善文档的朋友。 [查看全部贡献者](https://github.com/jd-opensource/AnyDive/graphs/contributors)
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/XD111ds"><img src="https://github.com/XD111ds.png?size=128" width="64" height="64" alt="XD111ds"><br><sub><b>XD111ds</b></sub></a></td>
+    <td align="center"><a href="https://github.com/AmberHeart"><img src="https://github.com/AmberHeart.png?size=128" width="64" height="64" alt="AmberHeart"><br><sub><b>AmberHeart</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Miles629"><img src="https://github.com/Miles629.png?size=128" width="64" height="64" alt="Miles629"><br><sub><b>Miles629</b></sub></a></td>
+    <td align="center"><a href="https://github.com/haiyuanwan"><img src="https://github.com/haiyuanwan.png?size=128" width="64" height="64" alt="haiyuanwan"><br><sub><b>haiyuanwan</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wqshao126"><img src="https://github.com/wqshao126.png?size=128" width="64" height="64" alt="wqshao126"><br><sub><b>wqshao126</b></sub></a></td>
+    <td align="center"><a href="https://github.com/huiserwang"><img src="https://github.com/huiserwang.png?size=128" width="64" height="64" alt="huiserwang"><br><sub><b>huiserwang</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Egbertjing"><img src="https://github.com/Egbertjing.png?size=128" width="64" height="64" alt="Egbertjing"><br><sub><b>Egbertjing</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wangxf1987"><img src="https://github.com/wangxf1987.png?size=128" width="64" height="64" alt="wangxf1987"><br><sub><b>wangxf1987</b></sub></a></td>
+  </tr>
+</table>
+<!-- contributors:end -->

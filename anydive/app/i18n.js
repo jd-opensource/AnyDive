@@ -93,12 +93,20 @@ const korean = {
   "Install a vision model, then refresh or enter its model ID.":
     "비전 모델을 설치한 후 새로고침하거나 모델 ID를 입력하세요.",
   Language: "언어",
-  "Pointer tolerance": "포인터 이동 허용 범위",
+  "Execution mode": "실행 모드",
+  "Autonomous · Default": "자율 실행 · 기본값",
+  "Smart takeover": "스마트 제어권 전환",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "자율 실행과 스마트 모드는 짧은 포인터 움직임을 무시합니다. 크게 또는 계속 움직이거나 클릭하거나 키보드를 입력하면 일시 정지합니다.",
+  "Paused · Pointer moved": "일시 정지 · 포인터 이동 감지",
+  "Paused · Mouse click detected": "일시 정지 · 마우스 클릭 감지",
+  "Paused · Keyboard input detected": "일시 정지 · 키보드 입력 감지",
+  "Paused · Input bar focused": "일시 정지 · 입력 창 활성화",
+  "Paused · The pointer moved off target":
+    "일시 정지 · 포인터가 대상에서 벗어남",
   "Sensitive · 5 px": "민감 · 5 px",
   "Standard · 10 px": "표준 · 10 px",
   "Controller · 16 px": "컨트롤러 · 16 px",
-  "Choose Controller for stick drift. Larger movements still pause AnyDive. Changes apply immediately.":
-    "스틱 쏠림이 있다면 컨트롤러를 선택하세요. 허용 범위를 넘으면 AnyDive가 일시 정지됩니다. 변경 사항은 즉시 적용됩니다.",
   "Settings ↗": "설정 ↗",
   Restricted: "사용 제한됨",
   "Allow voice commands. Optional for typing.":
@@ -627,12 +635,19 @@ const simplifiedChinese = {
   "Install a vision model, then refresh or enter its model ID.":
     "请先安装视觉模型，然后刷新或输入模型 ID。",
   Language: "语言",
-  "Pointer tolerance": "指针移动容差",
+  "Execution mode": "执行模式",
+  "Autonomous · Default": "自主执行 · 默认",
+  "Smart takeover": "智能接管",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "自主执行和智能接管都会忽略短暂误触。大幅或持续移动鼠标、点击或键盘输入会暂停任务。",
+  "Paused · Pointer moved": "已暂停 · 检测到鼠标移动",
+  "Paused · Mouse click detected": "已暂停 · 检测到鼠标点击",
+  "Paused · Keyboard input detected": "已暂停 · 检测到键盘输入",
+  "Paused · Input bar focused": "已暂停 · 输入框获得焦点",
+  "Paused · The pointer moved off target": "已暂停 · 鼠标未能回到目标位置",
   "Sensitive · 5 px": "灵敏 · 5 像素",
   "Standard · 10 px": "标准 · 10 像素",
   "Controller · 16 px": "手柄 · 16 像素",
-  "Choose Controller for stick drift. Larger movements still pause AnyDive. Changes apply immediately.":
-    "摇杆有漂移时请选择“手柄”。移动幅度较大时，AnyDive 仍会暂停。更改立即生效。",
   "Settings ↗": "设置 ↗",
   Restricted: "受限",
   "Allow voice commands. Optional for typing.":
@@ -984,12 +999,19 @@ const traditionalChinese = {
   "Install a vision model, then refresh or enter its model ID.":
     "請先安裝視覺模型，然後重新整理或輸入模型 ID。",
   Language: "語言",
-  "Pointer tolerance": "指標移動容許值",
+  "Execution mode": "執行模式",
+  "Autonomous · Default": "自主執行 · 預設",
+  "Smart takeover": "智慧接管",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "自主執行和智慧接管都會忽略短暫誤觸。大幅或持續移動滑鼠、點擊或鍵盤輸入會暫停任務。",
+  "Paused · Pointer moved": "已暫停 · 偵測到滑鼠移動",
+  "Paused · Mouse click detected": "已暫停 · 偵測到滑鼠點擊",
+  "Paused · Keyboard input detected": "已暫停 · 偵測到鍵盤輸入",
+  "Paused · Input bar focused": "已暫停 · 輸入框取得焦點",
+  "Paused · The pointer moved off target": "已暫停 · 滑鼠未回到目標位置",
   "Sensitive · 5 px": "靈敏 · 5 像素",
   "Standard · 10 px": "標準 · 10 像素",
   "Controller · 16 px": "控制器 · 16 像素",
-  "Choose Controller for stick drift. Larger movements still pause AnyDive. Changes apply immediately.":
-    "搖桿有飄移時請選擇「控制器」。移動幅度較大時，AnyDive 仍會暫停。變更立即生效。",
   "Settings ↗": "設定 ↗",
   Restricted: "受限制",
   "Allow voice commands. Optional for typing.":
@@ -1277,35 +1299,43 @@ function translate(locale, text, values = {}) {
   );
 }
 
-const staticUI = new WeakMap();
+const staticText = new WeakMap();
+const staticAttrs = new WeakMap();
 function translateDocument(doc, locale) {
   doc.documentElement.lang = locale;
-  let render = staticUI.get(doc);
-  if (!render) {
-    render = [];
-    staticUI.set(doc, render);
-    const nodes = doc.createTreeWalker(doc.body, 4);
-    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-      if (node.parentElement?.closest("script, style")) continue;
-      const source = node.data,
-        key = source.trim().replace(/\s+/g, " ");
-      if (!key) continue;
-      render.push((lang) => {
-        const value = translate(lang, key);
-        node.data = value === key ? source : value;
-      });
-    }
-    for (const element of doc.querySelectorAll(
-      "[title], [aria-label], [placeholder], optgroup[label]",
-    )) {
-      for (const attr of ["title", "aria-label", "placeholder", "label"]) {
-        if (!element.hasAttribute(attr)) continue;
-        const key = element.getAttribute(attr);
-        render.push((lang) => element.setAttribute(attr, translate(lang, key)));
+  const nodes = doc.createTreeWalker(doc.body, 4);
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    if (node.parentElement?.closest("script, style")) continue;
+    const source = node.data;
+    let record = staticText.get(node);
+    if (!record || record.rendered !== source) {
+      const key = source.trim().replace(/\s+/g, " ");
+      if (!key) {
+        staticText.delete(node);
+        continue;
       }
+      record = { key, source };
+      staticText.set(node, record);
+    }
+    const value = translate(locale, record.key);
+    node.data = value === record.key ? record.source : value;
+    record.rendered = node.data;
+  }
+  for (const element of doc.querySelectorAll(
+    "[title], [aria-label], [placeholder], optgroup[label]",
+  )) {
+    let record = staticAttrs.get(element);
+    if (!record) staticAttrs.set(element, (record = {}));
+    for (const attr of ["title", "aria-label", "placeholder", "label"]) {
+      if (!element.hasAttribute(attr)) continue;
+      const source = element.getAttribute(attr),
+        saved = record[attr];
+      if (!saved || saved.rendered !== source)
+        record[attr] = { key: source, source };
+      element.setAttribute(attr, translate(locale, record[attr].key));
+      record[attr].rendered = element.getAttribute(attr);
     }
   }
-  for (const update of render) update(locale);
 }
 
 let uiLanguage = "en";

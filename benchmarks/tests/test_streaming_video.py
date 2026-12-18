@@ -23,7 +23,7 @@ from benchmarks.core.streaming import (
     compute_frame_diff,
 )
 from benchmarks.envs.libero.streaming_env import StatefulStreamingLiberoEnv
-from benchmarks.envs.robodojo.env import RoboDojoBenchmarkEnv
+from benchmarks.envs.robodojo.env import ROBODOJO_ZERO_ACTION, RoboDojoBenchmarkEnv
 from benchmarks.envs.robodojo.streaming_env import (
     StreamingRoboDojoEnv,
     _split_robodojo_action,
@@ -409,6 +409,32 @@ class StreamingVideoTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(rec.metrics["fine_motion_holds"], 1)
         self.assertEqual(rec.metrics["mid_motion_replans"], 0)
         self.assertEqual(rec.metrics["action_preemptions"], 0)
+
+    async def test_robodojo_stream_keeps_idle_time_across_actions(self) -> None:
+        backend = _FakeRoboDojoBackend()
+        env = StreamingRoboDojoEnv(backend=backend)
+        self.addAsyncCleanup(env.close)
+        ep = EpisodeSpec(
+            benchmark="robodojo",
+            data_source="general_pickup",
+            env_class=env.spec.env_class,
+            env_args={"task_name": "general_pickup"},
+        )
+        await env.start_stream(ep, stream_hz=2.0)
+        self.assertEqual((await env.tick_frame()).t_sim, 0.5)
+        self.assertEqual((await env.tick_frame()).t_sim, 1.0)
+        self.assertEqual(backend.step_actions, [])
+
+        status = await env.submit_action(ROBODOJO_ZERO_ACTION)
+        self.assertEqual(status.t_sim, 1.0)
+        pkt = await env.tick_frame()
+        self.assertAlmostEqual(pkt.t_sim, 1.0 + 1 / env.spec.control_hz)
+        self.assertEqual(pkt.total_steps, 1)
+        self.assertEqual((await env.tick_frame()).t_sim, pkt.t_sim)
+        self.assertEqual((await env.preempt_action()).t_sim, pkt.t_sim)
+
+        await env.close()
+        self.assertEqual((await env.start_stream(ep)).t_sim, 0.0)
 
     async def test_streaming_robodojo_wrapper(self) -> None:
         inner = RoboDojoBenchmarkEnv(backend=_FakeRoboDojoBackend())

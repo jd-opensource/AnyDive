@@ -257,7 +257,7 @@ class Live {
           call?.type !== "function_call" ||
           call.status !== "completed" ||
           !call.call_id ||
-          this.rounds >= 20
+          (this.rounds >= 20 && !this.autonomous?.())
         )
           return;
         const g = this.generation;
@@ -327,7 +327,7 @@ class Live {
           this.done(this.reply || "Done");
           return;
         }
-        if (++this.rounds > 20)
+        if (++this.rounds > 20 && !this.autonomous?.())
           throw Error("Paused after 20 steps. Ask to continue.");
         for (const call of calls) {
           if (call.call_id === this.started?.id && this.started)

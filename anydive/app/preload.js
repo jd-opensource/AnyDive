@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("anydive", {
         "dryRun",
         ...(process.platform === "win32" ? [] : ["vision"]),
         "pointerMode",
+        "interfaceLanguage",
         "account",
         "routerModels",
         "gatewayModels",

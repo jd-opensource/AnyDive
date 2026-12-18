@@ -997,3 +997,284 @@ test("provisional speech holds an input, a transient releases it and barge-in ca
   await assert.rejects(second);
   assert.equal(f.ctx.events.length, 1);
 });
+
+test("Smart waits out a bump during inference and scrolls and clicks at the original target", async () => {
+  const ctx = env();
+  ctx.mode = "smart";
+  ctx.motion = require("../app/input-guard").watchMovement("smart");
+  ctx.motion(ctx.point());
+  ctx.driver.move({ x: 60, y: 20 });
+  ctx.events.length = 0;
+  ctx.motion(ctx.point());
+  const task = run("scroll 50\nclick", ctx);
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  assert.deepEqual(ctx.events, []);
+  await task;
+  assert.deepEqual(ctx.events, [
+    ["move", 20, 20, false],
+    ["scroll", 50, 0],
+    ["click", 20, 20, "left", 1],
+  ]);
+});
+
+test("Smart corrects a bump after moving and clicks the model target only once", async () => {
+  const ctx = env();
+  ctx.mode = "smart";
+  const move = ctx.driver.move;
+  let bumped = false;
+  ctx.driver.move = (p, down) => {
+    move(p, down);
+    if (!bumped) {
+      bumped = true;
+      move({ x: p.x + 30, y: p.y }, false);
+    }
+  };
+  await run("click 230,200", ctx);
+  assert.deepEqual(ctx.point(), { x: 230, y: 200 });
+  assert.deepEqual(
+    ctx.events.filter((e) => e[0] === "click"),
+    [["click", 230, 200, "left", 1]],
+  );
+});
+
+test("Cancellation during Smart settling cannot resume an action", async () => {
+  const ctx = env(),
+    ac = new AbortController();
+  ctx.mode = "smart";
+  ctx.motion = require("../app/input-guard").watchMovement("smart");
+  ctx.motion({ x: 60, y: 20 });
+  const task = run("click\npress enter", ctx, ac);
+  setTimeout(() => ac.abort(), 25);
+  await assert.rejects(task, { name: "AbortError" });
+  assert.deepEqual(ctx.events, []);
+});
+
+test("Smart immediately releases a held drag or modifier on drift", async () => {
+  for (const [command, kind] of [
+    ["down\nmove 30,40\nup", "down"],
+    ["keydown shift\nmove 30,40\nkeyup shift", "shift"],
+  ]) {
+    const ctx = env();
+    ctx.mode = "smart";
+    const point = ctx.point;
+    ctx.point = () => (ctx.events.length ? { x: 30, y: 20 } : point());
+    await assert.rejects(run(command, ctx), /Pointer moved/);
+    assert.deepEqual(ctx.events, [
+      [kind, true],
+      [kind, false],
+    ]);
+  }
+});
+
+test("A click between Tab and the next check prevents Enter after the click lookback expires", async () => {
+  const ctx = env();
+  ctx.mode = "smart";
+  let clicks = 0;
+  ctx.driver.clickCount = () => clicks;
+  // The next check is 40 ms later, outside the 35 ms recent-click window.
+  ctx.driver.physicalClick = () => false;
+  ctx.driver.press = (key) => {
+    ctx.events.push(["key", key]);
+    if (key === "tab") {
+      clicks++;
+      ctx.driver.move({ x: 45, y: 20 }, false);
+    }
+  };
+  const receipt = { completed: 0 };
+  await assert.rejects(
+    run("press tab\npress enter", ctx, undefined, receipt),
+    /Mouse click detected/,
+  );
+  assert.equal(receipt.completed, 1);
+  assert.deepEqual(ctx.events, [
+    ["key", "tab"],
+    ["move", 45, 20, false],
+  ]);
+});
+
+test("Smart rechecks the Windows foreground during a bump before moving or clicking", async () => {
+  const ctx = env();
+  ctx.mode = "smart";
+  ctx.motion = require("../app/input-guard").watchMovement("smart");
+  ctx.motion({ x: 60, y: 20 });
+  let checks = 0;
+  ctx.checkTarget = () => {
+    if (++checks === 2) throw Error("Selected window changed.");
+  };
+  ctx.driver.alignPhysical = assert.fail;
+  await assert.rejects(
+    run("click\npress enter", ctx),
+    /Selected window changed/,
+  );
+  assert.equal(checks, 2);
+  assert.deepEqual(ctx.events, []);
+});
+
+test("Windows hides the bar and verifies alignment before Smart pointer dispatch", async () => {
+  for (const [command, event] of [
+    ["click", "click"],
+    ["scroll -25,10", "scroll"],
+    ["drag 35,35 fast", "down"],
+  ]) {
+    const ctx = env();
+    ctx.mode = "smart";
+    ctx.beforePointer = () => {
+      ctx.events.push(["park"]);
+      return true;
+    };
+    ctx.driver.alignPhysical = () => ctx.events.push(["verified"]);
+    await run(command, ctx);
+    assert.deepEqual(
+      ctx.events.slice(0, 3).map(([name]) => name),
+      ["park", "verified", event],
+    );
+  }
+});
+
+test("Autonomous Pilot replans from a fresh display without replaying the first key", async () => {
+  const f = setup([
+    batch(1, "press tab\npress enter"),
+    batch(2, 'done "updated"'),
+  ]);
+  let revision = 0;
+  f.pilot.env.displayRevision = () => revision;
+  f.ctx.mode = "autonomous";
+  f.ctx.driver.press = (key) => {
+    f.ctx.events.push(key);
+    revision++;
+  };
+  await f.pilot.ask("focus next");
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.messages, ["updated"]);
+  assert.deepEqual(f.ctx.events, ["tab"]);
+  assert.equal(f.frames(), 2);
+  const checkpoint = JSON.parse(f.requests[1][1][0].content);
+  assert.equal(checkpoint.history[0].completed, 1);
+  assert.match(checkpoint.history[0].error, /Display changed/);
+});
+test("Display changes discard obsolete streamed pointer actions and still allow the next request", async () => {
+  const f = setup([]);
+  let revision = 0,
+    sends = 0;
+  f.pilot.env.displayRevision = () => revision;
+  f.ctx.mode = "autonomous";
+  f.pilot.wire.send = async (...args) => {
+    if (++sends > 1) return batch(2, 'done "ok"');
+    const stream = args.at(-1);
+    revision++;
+    stream.feed("id1", "scroll -20,0\nclick");
+    await stream.queue;
+    return batch(1, "scroll -20,0\nclick");
+  };
+  await f.pilot.ask("task");
+  assert.deepEqual(f.ctx.events, []);
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.messages, ["ok"]);
+  assert.equal(f.frames(), 2);
+});
+test("Autonomous Pilot still releases buttons and modifiers on a stale frame", async () => {
+  const { Reobserve } = require("../app/input-guard");
+  const ctx = env();
+  ctx.mode = "autonomous";
+  ctx.checkTarget = () => {
+    if (ctx.events.length >= 2) throw new Reobserve();
+  };
+  await assert.rejects(
+    run("keydown shift\ndown\nmove 500,500\nup\nkeyup shift", ctx),
+    Reobserve,
+  );
+  assert.deepEqual(ctx.events, [
+    ["shift", true],
+    ["down", true],
+    ["down", false],
+    ["shift", false],
+  ]);
+});
+
+test("Autonomous Pilot detects physical takeover between Tab and Enter", async () => {
+  for (const kind of ["motion", "button", "keyboard"]) {
+    const ctx = env();
+    ctx.mode = "autonomous";
+    let clicks = 0,
+      typing = false;
+    ctx.driver.clickCount = () => clicks;
+    ctx.taken = () => typing && "Paused · Keyboard input detected";
+    ctx.driver.press = (key) => {
+      ctx.events.push(key);
+      if (kind === "button") clicks++;
+      if (kind === "keyboard") typing = true;
+    };
+    const read = ctx.point;
+    ctx.point = () =>
+      kind === "motion" && ctx.events.length ? { x: 140, y: 20 } : read();
+    await assert.rejects(
+      run("press tab\npress enter", ctx),
+      /Pointer moved|Mouse click|Keyboard input/,
+    );
+    assert.deepEqual(ctx.events, ["tab"]);
+  }
+});
+
+test("a posted macOS move can finish late, but never masks takeover or cancellation", async () => {
+  for (const event of [
+    "arrival",
+    "motion",
+    "click",
+    "key",
+    "cancel",
+    "display",
+    "sync",
+  ]) {
+    const ctx = env();
+    const ac = new AbortController();
+    ctx.postedMoves = event !== "sync";
+    let target,
+      reads = 0;
+    const original = ctx.point();
+    ctx.driver.move = (p) => {
+      target = p;
+    };
+    ctx.point = () => {
+      if (!target || ++reads === 1) return original;
+      if (event === "cancel") ac.abort();
+      if (event === "motion") return { x: 500, y: 200 };
+      return target;
+    };
+    ctx.driver.clickCount = () => Number(event === "click" && reads >= 2);
+    ctx.taken = () => event === "key" && reads >= 2 && "Keyboard input";
+    ctx.checkTarget = () => {
+      if (event === "display" && reads >= 2) throw Error("Display changed");
+    };
+    const task = run("click 900,800", ctx, ac);
+    if (event === "arrival") {
+      await task;
+      assert.deepEqual(ctx.events, [["click", 900, 800, "left", 1]]);
+    } else {
+      const reasons = {
+        motion: /Pointer moved/,
+        click: /Mouse click/,
+        key: /Keyboard input/,
+        cancel: { name: "AbortError" },
+        display: /Display changed/,
+        sync: /Pointer moved/,
+      };
+      await assert.rejects(task, reasons[event]);
+      assert.deepEqual(ctx.events, []);
+    }
+  }
+});
+
+test("returning to the starting point after a posted move lands still stops the click", async () => {
+  const ctx = env();
+  ctx.postedMoves = true;
+  const start = ctx.point();
+  const point = ctx.point;
+  let samples = 0;
+  ctx.point = () => {
+    if (!ctx.events.length) return start;
+    return ++samples === 2 ? point() : start;
+  };
+  await assert.rejects(run("click 900,800", ctx), /Pointer moved/);
+  assert.equal(samples, 3);
+  assert.deepEqual(ctx.events, [["move", 900, 800, false]]);
+});

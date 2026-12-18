@@ -265,25 +265,30 @@ class TrajectoryRecord:
         }
 
     def to_eval_record(self) -> dict[str, Any]:
-        return {
-            "step": self.step,
-            "uid": self.uid,
-            "data_source": self.data_source,
-            "score": float(self.score),
-            "num_turns": int(self.num_turns),
-            "extra_fields": {
-                "end_reason": self.end_reason.value,
-                "env_end_reason": self.env_end_reason,
-                "episode": {
-                    "env": dict(self.env_args),
-                    "uid": self.uid,
-                    "actions": self.actions,
-                    "executed_steps": int(self.executed_steps),
-                    "num_chunks": int(self.num_chunks),
-                    "chunk_rewards": self.chunk_rewards,
-                    "done": bool(self.done),
-                    "success": bool(self.success),
-                },
-                "metrics": dict(self.metrics),
+        return eval_record_from_dict(self.to_dict())
+
+
+def eval_record_from_dict(record: dict[str, Any]) -> dict[str, Any]:
+    """Use the same eval format for live and recovered trajectory records."""
+    return {
+        "step": record["step"],
+        "uid": record["uid"],
+        "data_source": record["data_source"],
+        "score": float(record["score"]),
+        "num_turns": int(record["num_turns"]),
+        "extra_fields": {
+            "end_reason": record["end_reason"],
+            "env_end_reason": record.get("env_end_reason"),
+            "episode": {
+                "env": dict(record["env_args"]),
+                "uid": record["uid"],
+                "actions": record["actions"],
+                "executed_steps": int(record["executed_steps"]),
+                "num_chunks": int(record["num_chunks"]),
+                "chunk_rewards": record["chunk_rewards"],
+                "done": bool(record["done"]),
+                "success": bool(record["success"]),
             },
-        }
+            "metrics": dict(record["metrics"]),
+        },
+    }

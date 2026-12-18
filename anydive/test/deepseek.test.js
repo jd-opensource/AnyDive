@@ -337,3 +337,56 @@ test("vision stops after a second bad proposal or the first execution error", as
     assert.deepEqual(errors, [valid ? "execution failed" : "Invalid text"]);
   }
 });
+
+test("Autonomous DeepSeek can continue past 20 rounds with a new image on every turn", async () => {
+  const { DeepSeekVision } = require("../app/deepseek");
+  let frames = 0,
+    actions = 0;
+  const done = [],
+    errors = [];
+  const client = new DeepSeekVision(
+    "test",
+    {
+      autonomous: () => true,
+      arm() {},
+      status() {},
+      preferences: "",
+      frame: async () => "data:image/jpeg;base64," + ++frames,
+      act() {
+        actions++;
+        return "Executed";
+      },
+      done: (t) => done.push(t),
+      error: (t) => errors.push(t),
+    },
+    async (_, options) => {
+      const payload = JSON.parse(options.body);
+      assert.equal(
+        payload.messages.at(-1).content.at(-1).image_url.url,
+        "data:image/jpeg;base64," + frames,
+      );
+      const message =
+        frames > 21
+          ? { role: "assistant", content: "done" }
+          : {
+              role: "assistant",
+              tool_calls: [
+                {
+                  type: "function",
+                  id: "id" + frames,
+                  function: {
+                    name: "desktop",
+                    arguments: JSON.stringify({ steps: [{ action: "wait" }] }),
+                  },
+                },
+              ],
+            };
+      return Response.json({ choices: [{ message }] });
+    },
+  );
+  await client.ask("continue");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(done, ["done"]);
+  assert.equal(actions, 21);
+  assert.equal(frames, 22);
+});

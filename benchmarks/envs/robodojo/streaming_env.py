@@ -72,6 +72,7 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
         self._action_counter = 0
         self._seq = 0
         self._total_steps = 0
+        self._idle_time_s = 0.0
         self._wall_open = 0.0
         self._last_obs: Observation | None = None
         self._last_frames: list[CameraFrame] = []
@@ -95,6 +96,7 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
         self._action_id = None
         self._seq = 0
         self._total_steps = 0
+        self._idle_time_s = 0.0
         self._last_frames = []
         self._wall_open = time.monotonic()
 
@@ -126,7 +128,7 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
         return ActionStatus(
             action_id=self._action_id,
             status="preempted" if (preempt and had_pending) else "started",
-            t_sim=self._last_obs.t_sim,
+            t_sim=self._last_obs.t_sim + self._idle_time_s,
         )
 
     async def preempt_action(self) -> ActionStatus:
@@ -137,7 +139,7 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
         return ActionStatus(
             action_id=aid,
             status="preempted" if had else "completed",
-            t_sim=self._last_obs.t_sim if self._last_obs else 0.0,
+            t_sim=self._last_obs.t_sim + self._idle_time_s if self._last_obs else 0.0,
         )
 
     async def tick_frame(self) -> VideoFramePacket:
@@ -171,7 +173,9 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
                 executed_delta=obs.executed_steps,
             )
 
-        self._last_obs.t_sim += 1.0 / self._stream_hz
+        # The inner clock only advances on physics steps. Keep idle time
+        # separate so the next observation cannot overwrite it.
+        self._idle_time_s += 1.0 / self._stream_hz
         self._last_obs.t_wall = time.monotonic() - self._wall_open
         return self._obs_to_packet(self._last_obs, phase="idle", executed_delta=0)
 
@@ -208,7 +212,7 @@ class StreamingRoboDojoEnv(StreamingBenchmarkEnv):
         frames = list(obs.frames) if obs.frames else list(self._last_frames)
         return VideoFramePacket(
             seq=self._seq,
-            t_sim=obs.t_sim,
+            t_sim=obs.t_sim + self._idle_time_s,
             t_wall=time.monotonic() - self._wall_open,
             frames=frames,
             state=obs.state,

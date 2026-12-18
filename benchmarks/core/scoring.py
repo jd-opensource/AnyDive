@@ -172,18 +172,20 @@ def to_compact_summary(summary: dict[str, Any]) -> dict[str, Any]:
 
 
 def format_summary_table(summary: dict[str, Any]) -> str:
-    ci = summary.get("wilson_95_ci") or {}
-    hw = ci.get("half_width", 0.0) * 100.0
+    def interval(entry: dict[str, Any]) -> str:
+        ci = entry.get("wilson_95_ci")
+        if not ci or not entry["episodes"]:
+            return ""
+        return f" (95% Wilson CI [{ci['low']:.2%}, {ci['high']:.2%}])"
+
     lines = [
-        f"Overall: {summary['score'] * 100:.2f}% ± {hw:.2f}% "
+        f"Overall: {summary['score'] * 100:.2f}%{interval(summary)} "
         f"({summary.get('successes', 0)}/{summary['episodes']})  "
         f"[turns mean={summary['turns']['mean']:.1f}, median={summary['turns']['median']:.1f}, max={summary['turns']['max']}]"
     ]
     for source, entry in summary.get("by_data_source", {}).items():
-        s_ci = entry.get("wilson_95_ci") or {}
-        s_hw = s_ci.get("half_width", 0.0) * 100.0
         lines.append(
-            f"  - {source:<16} {entry['score'] * 100:6.2f}% ± {s_hw:4.2f}% "
+            f"  - {source:<16} {entry['score'] * 100:6.2f}%{interval(entry)} "
             f"({entry.get('successes', 0)}/{entry['episodes']})"
         )
     if summary.get("end_reasons"):

@@ -5,21 +5,60 @@ import json
 import time
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from benchmarks.core.agent import JsonPoseAgent
 from benchmarks.core.env import BenchmarkEnv
 from benchmarks.core.scoring import (
     format_summary_table,
-    load_jsonl_records,
     summarize_records,
     to_compact_summary,
 )
-from benchmarks.core.schema import EnvEvent, EpisodeSpec, TrajectoryRecord
+from benchmarks.core.schema import EnvEvent, EpisodeSpec, TrajectoryRecord, eval_record_from_dict
 
 
 def _episode_key(env_args: dict[str, Any]) -> str:
     return json.dumps(env_args, sort_keys=True)
+
+
+def _resume_records(traj_path: Path, eval_path: Path, step: int) -> list[dict[str, Any]]:
+    """Treat the trajectory log as authoritative, even between the two writes."""
+    records = []
+    truncate_at = None
+    needs_newline = False
+    with traj_path.open("rb") as source:
+        for line in source:
+            needs_newline = not line.endswith(b"\n")
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                if not needs_newline:
+                    raise
+                # Only an unterminated last line can be an interrupted write.
+                truncate_at = source.tell() - len(line)
+                break
+            if not isinstance(record, dict) or record.get("step") != step:
+                raise ValueError(f"Invalid trajectory or mismatched step in {traj_path}")
+            records.append(record)
+
+    # Stage the complete export before changing either file. A crash between
+    # repairing the tail and replacing the export is safe to retry on resume.
+    with TemporaryDirectory(dir=eval_path.parent) as tmp:
+        staged = Path(tmp) / eval_path.name
+        with staged.open("w", encoding="utf-8") as output:
+            for record in records:
+                output.write(json.dumps(eval_record_from_dict(record), ensure_ascii=False) + "\n")
+        if truncate_at is not None:
+            with traj_path.open("r+b") as f:
+                f.truncate(truncate_at)
+        elif needs_newline:
+            with traj_path.open("ab") as f:
+                f.write(b"\n")
+        staged.replace(eval_path)
+    return records
 
 
 class AsyncEvalRunner:
@@ -61,8 +100,10 @@ class AsyncEvalRunner:
         completed_records: list[dict[str, Any]] = []
         completed_keys: set[str] = set()
 
+        if self.resume and not traj_path.exists() and eval_path.exists() and eval_path.stat().st_size:
+            raise ValueError(f"Cannot resume {eval_path} without its trajectory log")
         if self.resume and traj_path.exists():
-            completed_records = load_jsonl_records(traj_path)
+            completed_records = _resume_records(traj_path, eval_path, self.step)
             for rec in completed_records:
                 if isinstance(rec.get("env_args"), dict):
                     completed_keys.add(_episode_key(rec["env_args"]))
@@ -100,7 +141,7 @@ class AsyncEvalRunner:
                 env_pool.put_nowait(env)
 
             rec_dict = record.to_dict()
-            eval_dict = record.to_eval_record()
+            eval_dict = eval_record_from_dict(rec_dict)
 
             async with write_lock:
                 with traj_path.open("a", encoding="utf-8") as tf:

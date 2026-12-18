@@ -425,12 +425,16 @@ app
         await until(() => desktopRequests === 3);
         driver.typing = () => true;
         await until(() =>
-          run('!busy && $("answer").textContent==="Paused · You took control"'),
+          run(
+            '!busy && $("answer").textContent==="Paused · Keyboard input detected"',
+          ),
         );
         driver.typing = typing;
         await wait(200);
         assert(
-          await run('$("answer").textContent==="Paused · You took control"'),
+          await run(
+            '$("answer").textContent==="Paused · Keyboard input detected"',
+          ),
         );
         console.log("Enter release, stale focus and actual takeover passed.");
       } finally {

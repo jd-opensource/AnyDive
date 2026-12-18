@@ -82,9 +82,13 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
+      const historyEnd = messages.length;
       const seen = new Set();
       let corrected = false;
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 20 || (withScreen && this.autonomous?.()); i++) {
+        // Retain the original request and 19 recent screen/action/result groups.
+        if (messages.length > historyEnd + 60)
+          messages.splice(historyEnd + 3, 3);
         this.arm();
         if (withScreen) this.status("Looking…");
         const url = withScreen ? await this.frame() : null;

@@ -349,16 +349,18 @@
             <label>Show AnyDive</label><kbd id="shortcut"></kbd>
           </div>
           <label class="row" for="pointerMode">
-            Pointer tolerance
+            Execution mode
             <select id="pointerMode" aria-describedby="pointerHint">
+              <option value="autonomous">Autonomous · Default</option>
+              <option value="smart">Smart takeover</option>
               <option value="sensitive">Sensitive · 5 px</option>
               <option value="standard">Standard · 10 px</option>
               <option value="controller">Controller · 16 px</option>
             </select>
           </label>
           <p id="pointerHint">
-            Choose Controller for stick drift. Larger movements still pause
-            AnyDive. Changes apply immediately.
+            Autonomous and Smart ignore brief pointer bumps. Large or sustained
+            movements, clicks and typing pause the task.
           </p>
           <p id="appVersion"></p>
           <div id="controlOptions">

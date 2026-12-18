@@ -1061,6 +1061,21 @@ $("pointerMode").onchange = async () => {
     select.disabled = false;
   }
 };
+$("interfaceLanguage").onchange = async () => {
+  const select = $("interfaceLanguage");
+  select.disabled = true;
+  try {
+    await anydive.invoke("interfaceLanguage", select.value);
+    prefs.locale = select.value;
+    setUiLanguage(select.value);
+    applyLanguage(prefs);
+  } catch (e) {
+    select.value = prefs.locale;
+    warning(message(e));
+  } finally {
+    select.disabled = false;
+  }
+};
 
 function showMode(preview) {
   $("dryRun").checked = preview;

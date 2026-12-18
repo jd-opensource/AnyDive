@@ -99,6 +99,14 @@ test("an existing app is restored and checked for focus, ownership and covered c
     at: (p) => (p.x < 200 ? 20 : 10),
   };
   const open = () => activateApp({}, target, {}, api, () => {});
+  let checks = 0;
+  await assert.rejects(
+    activateApp({}, target, {}, api, async () => {
+      if (++checks === 2) throw Error("Paused during activation");
+    }),
+    /Paused during activation/,
+  );
+  assert.deepEqual(events, []);
   const win = await open();
   await open();
   assert.deepEqual(events, [
