@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.2/AnyDive-0.1.0-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Preview-2458B5?style=for-the-badge&amp;logoColor=white" alt="Download Windows x64 preview"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Robot%20demos-3454F5?style=for-the-badge" alt="Explore the robot demos"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat%20group-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Join the AnyDive WeChat group"></a>
@@ -69,7 +69,7 @@ See the [Windows guide](anydive/docs/windows.md) for microphone setup, capture s
 
 ## AnyDive for Mac
 
-1. Download the [macOS disk image](https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.1/AnyDive-mac-arm64.dmg). Open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
+1. Download the [macOS disk image](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.2/AnyDive-mac-arm64.dmg). Open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
 2. Open **Settings → Connection**. To use the OpenAI API, select **OpenAI-compatible API**, set the base URL to `https://api.openai.com/v1`, and enter your API key and the ID of a vision model you can access. Click **Save changes**. To switch to Simplified Chinese, go to **Preferences → Interface language**.
 3. Under **Permissions**, allow **Screen capture** so AnyDive can see the screen and **Accessibility** so it can use the keyboard and mouse. Click **Recheck**. Only voice commands need microphone access.
 4. Turn on **Vision** in the floating bar. **Preview** shows the plan. Switch to **Control** to run it. Try “Open Calculator and multiply 37 by 16.” You should see **592**.
