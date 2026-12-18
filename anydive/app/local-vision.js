@@ -163,7 +163,7 @@ class LocalVision {
           ];
       let rejected = false,
         retry;
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 20 || this.autonomous?.(); i++) {
         this.arm();
         this.status("Looking…");
         if (studio) {

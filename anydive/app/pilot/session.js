@@ -3,7 +3,11 @@ const { Transport } = require("./transport");
 const { parse, instructions } = require("./dsl");
 const { CommandStream } = require("./stream");
 const { execute, sendsInput } = require("./execute");
-const { Takeover, PointerAlignmentError } = require("../input-guard");
+const {
+  Reobserve,
+  Takeover,
+  PointerAlignmentError,
+} = require("../input-guard");
 function options(p = {}) {
   const integer = (v, d, max) =>
     Number.isInteger(v) && v >= 1 && v <= max ? v : d;
@@ -98,12 +102,16 @@ class Pilot {
   candidate(probability) {
     this.holdUntil = probability >= 0.6 ? performance.now() + 120 : 0;
   }
-  controls(display, input) {
+  controls(display, input, revision) {
     const ctx = this.env.controls(display);
+    const checkWindow = ctx.checkTarget ?? this.env.firstWindow?.check;
     return {
       ...ctx,
       ...input,
-      checkTarget: ctx.checkTarget ?? this.env.firstWindow?.check,
+      checkTarget: () => {
+        checkWindow?.();
+        if (revision !== this.env.displayRevision?.()) throw new Reobserve();
+      },
       hesitating: () => performance.now() < this.holdUntil,
     };
   }
@@ -262,8 +270,26 @@ class Pilot {
         const begin = performance.now();
         c.arm();
         c.status("Looking…");
-        const frame = await cap.frame(region, combined);
+        const revision = env.displayRevision?.();
+        if (revision !== this.captureRevision) {
+          if (this.captureRevision !== undefined) {
+            // Refresh bounds and the native stream, even for the same display ID.
+            cap.stop();
+            cap.select(this.screen);
+            region = null;
+          }
+          this.captureRevision = revision;
+        }
+        let frame;
+        try {
+          frame = await cap.frame(region, combined);
+        } catch (error) {
+          if (!combined.aborted && revision !== env.displayRevision?.())
+            continue;
+          throw error;
+        }
         combined.throwIfAborted();
+        if (revision !== env.displayRevision?.()) continue;
         // A streamed prefix and its suffix can use separate controls. Keep
         // both guarded until the full input batch has a fresh, valid frame.
         if (env.firstWindow) {
@@ -331,6 +357,7 @@ class Pilot {
           combined,
           times,
           description.frame,
+          revision,
         );
         let r, call, answer;
         // Keep the display trace separate from checkpoints, memory and stats.
@@ -373,6 +400,15 @@ class Pilot {
           combined.throwIfAborted();
         } catch (error) {
           await stream.cancel();
+          if (!combined.aborted && stream.error instanceof Reobserve) {
+            this.progress += stream.receipt.completed;
+            stream.receipt.error = stream.error.message;
+            trace("replan", stream.error);
+            this.wire.previous = null;
+            output = undefined;
+            cap.fence();
+            continue;
+          }
           trace(
             combined.aborted || stream.started ? "interrupted" : "failed",
             stream.error || error,
@@ -535,7 +571,7 @@ class Pilot {
         try {
           await (env.execute || execute)(
             steps.slice(receipt.completed),
-            this.controls(cap.display, inputWatch),
+            this.controls(cap.display, inputWatch, revision),
             combined,
             receipt,
           );
@@ -551,6 +587,15 @@ class Pilot {
           corrections = 0;
           trace("executed");
         } catch (error) {
+          if (error instanceof Reobserve && !combined.aborted) {
+            // Preserve partial receipts. Never run the remainder on the new screen.
+            receipt.error = error.message;
+            trace("replan", error);
+            cap.fence();
+            this.wire.previous = null;
+            output = undefined;
+            continue;
+          }
           // Only a verified pre-click miss can be replanned. Never replay
           // a partial batch, reviewed deletion or streamed input.
           const missedClick =

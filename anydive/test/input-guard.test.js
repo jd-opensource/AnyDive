@@ -31,18 +31,17 @@ test("Windows gamepad state cannot masquerade as typing or mask real keys", () =
 });
 
 test("pointer modes have bounded defaults even with malformed preferences", () => {
-  for (const mode of [
-    null,
-    undefined,
-    "",
-    "off",
-    "constructor",
-    ["controller"],
-    999,
-  ]) {
+  for (const mode of [null, "", "off", "constructor", ["controller"], 999]) {
     assert.equal(pointerMode(mode), "smart");
   }
-  for (const mode of ["smart", "sensitive", "standard", "controller"])
+  assert.equal(pointerMode(), "autonomous");
+  for (const mode of [
+    "autonomous",
+    "smart",
+    "sensitive",
+    "standard",
+    "controller",
+  ])
     assert.equal(pointerMode(mode), mode);
 });
 
@@ -156,7 +155,7 @@ test("Windows retries transient stick drift once and requires an exact final cur
 
 test("Smart ignores jitter, a bump and its return, including a stationary offset", () => {
   for (const x of [5, 7, 20, 40, 119]) {
-    const moved = watchMovement();
+    const moved = watchMovement("smart");
     assert.equal(moved(point(0), 0), false);
     assert.equal(moved(point(x), 24), false);
     assert.equal(moved.pending, x > 5);
@@ -298,4 +297,87 @@ test("Smart clears only the settled Windows position and still verifies the fina
   driver.move = (p) => moves.push(p);
   assert.throws(() => alignPhysical(target, point(1134, 460)), Takeover);
   assert.equal(moves.length, 2);
+});
+
+test("Autonomous tolerates a bump, checks context and waits for an exact landing", async () => {
+  let cursor = point(40);
+  let checks = 0,
+    moves = 0;
+  const check = actionGuard({
+    mode: "autonomous",
+    taken: () => false,
+    clicks: { changed: () => false },
+    checkContext() {
+      checks++;
+    },
+    point: () => cursor,
+    move(p) {
+      moves++;
+      setTimeout(() => {
+        cursor = p;
+      }, 40);
+    },
+  });
+  await check(point(0));
+  await check(point(0), { align: true });
+  assert.equal(moves, 1);
+  assert.deepEqual(cursor, point(0));
+  assert(checks >= 3);
+  const moved = watchMovement();
+  assert.equal(moved(point(0), 0), false);
+  assert.equal(moved(point(120), 20), true);
+});
+test("Autonomous never dispatches a failed correction and honors cancellation", async () => {
+  const { Reobserve } = require("../app/input-guard");
+  for (const cancel of [false, true]) {
+    const ctrl = new AbortController();
+    const check = actionGuard({
+      mode: "autonomous",
+      point: () => point(50),
+      taken: () => false,
+      signal: ctrl.signal,
+      move() {
+        if (cancel) ctrl.abort();
+      },
+    });
+    await assert.rejects(
+      check(point(0), { align: true }),
+      cancel ? { name: "AbortError" } : Reobserve,
+    );
+  }
+});
+
+test("Autonomous and Smart use the same sustained motion and held input thresholds", async () => {
+  for (const mode of ["autonomous", "smart"]) {
+    const moved = watchMovement(mode);
+    moved(point(0), 0);
+    for (let i = 1; i <= 6; i++)
+      assert.equal(moved(point(i * 10), i * 50), false);
+    assert.equal(moved(point(70), 350), true);
+    const check = actionGuard({
+      mode,
+      point: () => point(6),
+      taken: () => false,
+      move: assert.fail,
+    });
+    await assert.rejects(check(point(0), { strict: true }), /Pointer moved/);
+  }
+});
+test("Autonomous checks clicks and keys while waiting for a pointer correction", async () => {
+  for (const keyboard of [false, true]) {
+    let sent = false;
+    const check = actionGuard({
+      mode: "autonomous",
+      point: () => point(2),
+      taken: () => inputReason({ typing: () => keyboard && sent }, false),
+      clicks: { changed: () => !keyboard && sent },
+      move: () => {
+        sent = true;
+      },
+    });
+    await assert.rejects(
+      check(point(0), { align: true }),
+      keyboard ? /Keyboard input/ : /Mouse click/,
+    );
+  }
 });

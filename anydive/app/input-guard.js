@@ -1,9 +1,23 @@
 const { setTimeout: delay } = require("node:timers/promises");
 // Smart uses the original strict distance during drags and held modifiers.
-const limits = { smart: 5, sensitive: 5, standard: 10, controller: 16 };
+const limits = {
+  autonomous: 5,
+  smart: 5,
+  sensitive: 5,
+  standard: 10,
+  controller: 16,
+};
 function pointerMode(value) {
+  if (value === undefined) return "autonomous";
   if (typeof value === "string" && Object.hasOwn(limits, value)) return value;
   return "smart";
+}
+
+// Autonomous and Smart share the same input policy. They still differ in
+// task continuation and how they handle focus on the command bar.
+function usesSmartMovement(mode) {
+  const selected = pointerMode(mode);
+  return selected === "smart" || selected === "autonomous";
 }
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -50,7 +64,7 @@ function smartMovement() {
 }
 
 function watchMovement(mode) {
-  if (pointerMode(mode) === "smart") return smartMovement();
+  if (usesSmartMovement(mode)) return smartMovement();
   const limit = Math.max(6, limits[pointerMode(mode)]);
   let origin, anchor, previous;
   return (point, now = performance.now()) => {
@@ -78,6 +92,16 @@ function watchMovement(mode) {
 const movementPause = "Paused · Pointer moved";
 class Takeover extends Error {}
 
+// Discard the obsolete part of a visual plan, keeping the task and its history.
+class Reobserve extends Error {
+  constructor(reason = "Display changed") {
+    super(
+      reason +
+        ". Remaining steps skipped. Check the new screenshot and continue without repeating completed input.",
+    );
+  }
+}
+
 const clickPause = "Paused · Mouse click detected";
 
 function watchClicks(driver) {
@@ -104,22 +128,26 @@ function actionGuard({
   motion,
   point,
   taken,
+  checkContext,
   move,
   alignPhysical,
   signal,
   clicks,
 }) {
-  const smart = pointerMode(mode) === "smart";
+  const smart = usesSmartMovement(mode);
+  const autonomous = pointerMode(mode) === "autonomous";
   return async function check(target, { strict = false, align = false } = {}) {
     if (smart && (!motion?.origin || distance(motion.origin, target))) {
       motion = smartMovement();
       motion(target);
     }
-    let corrected = false;
+    let corrected = false,
+      deadline;
     for (;;) {
       signal?.throwIfAborted();
       const current = await point();
       signal?.throwIfAborted();
+      checkContext?.();
       const reason = taken() || (clicks?.changed() && clickPause);
       if (reason)
         throw new Takeover(
@@ -133,8 +161,15 @@ function actionGuard({
       }
       if (motion(current)) throw new Takeover(movementPause);
       if (corrected) {
-        if (distance(target, current))
-          throw new Takeover("Paused · The pointer moved off target");
+        if (distance(target, current)) {
+          if (!autonomous)
+            throw new Takeover("Paused · The pointer moved off target");
+          // Poll for a delayed move without ignoring physical input.
+          if (performance.now() >= deadline)
+            throw new Reobserve("Pointer did not reach the target");
+          await delay(10, null, { signal });
+          continue;
+        }
         motion = smartMovement();
         motion(target);
         return current;
@@ -153,8 +188,9 @@ function actionGuard({
       // Wheel events and some platforms' clicks act at the physical pointer.
       // Retry once, then verify the actual position before dispatch.
       corrected = true;
+      if (autonomous) deadline = performance.now() + 300;
       await move(target);
-      await delay(15, null, { signal });
+      await delay(autonomous ? 10 : 15, null, { signal });
     }
   };
 }
@@ -177,7 +213,7 @@ function alignWindowsPointer(target, screen, driver, mode, settled) {
     const observed = screen.screenToDipPoint(actual);
     const cleared =
       attempt === 0 &&
-      mode === "smart" &&
+      usesSmartMovement(mode) &&
       settled &&
       distance(target, settled) < 120 &&
       distance(target, observed) < 120 &&
@@ -203,6 +239,7 @@ function windowsTyping(held, ignored) {
 }
 
 module.exports = {
+  Reobserve,
   Takeover,
   inputReason,
   clickPause,
@@ -210,6 +247,7 @@ module.exports = {
   movementPause,
   actionGuard,
   pointerMode,
+  usesSmartMovement,
   movedDuringAction,
   watchMovement,
   PointerAlignmentError,

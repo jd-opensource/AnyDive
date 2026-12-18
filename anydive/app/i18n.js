@@ -93,10 +93,11 @@ const korean = {
   "Install a vision model, then refresh or enter its model ID.":
     "비전 모델을 설치한 후 새로고침하거나 모델 ID를 입력하세요.",
   Language: "언어",
-  "Takeover sensitivity": "제어권 전환 감도",
-  "Smart · Default": "스마트 · 기본값",
-  "Smart ignores brief pointer bumps. Large or sustained movement pauses AnyDive. Choose Controller for stick drift.":
-    "스마트 모드는 짧은 포인터 움직임을 무시합니다. 크게 또는 계속 움직이면 AnyDive가 일시 정지됩니다. 스틱 쏠림이 있다면 컨트롤러를 선택하세요.",
+  "Execution mode": "실행 모드",
+  "Autonomous · Default": "자율 실행 · 기본값",
+  "Smart takeover": "스마트 제어권 전환",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "자율 실행과 스마트 모드는 짧은 포인터 움직임을 무시합니다. 크게 또는 계속 움직이거나 클릭하거나 키보드를 입력하면 일시 정지합니다.",
   "Paused · Pointer moved": "일시 정지 · 포인터 이동 감지",
   "Paused · Mouse click detected": "일시 정지 · 마우스 클릭 감지",
   "Paused · Keyboard input detected": "일시 정지 · 키보드 입력 감지",
@@ -634,10 +635,11 @@ const simplifiedChinese = {
   "Install a vision model, then refresh or enter its model ID.":
     "请先安装视觉模型，然后刷新或输入模型 ID。",
   Language: "语言",
-  "Takeover sensitivity": "人工接管灵敏度",
-  "Smart · Default": "智能 · 默认",
-  "Smart ignores brief pointer bumps. Large or sustained movement pauses AnyDive. Choose Controller for stick drift.":
-    "智能模式会忽略短暂误触。大幅或持续移动鼠标时，AnyDive 会暂停。摇杆漂移时可选“手柄”。",
+  "Execution mode": "执行模式",
+  "Autonomous · Default": "自主执行 · 默认",
+  "Smart takeover": "智能接管",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "自主执行和智能接管都会忽略短暂误触。大幅或持续移动鼠标、点击或键盘输入会暂停任务。",
   "Paused · Pointer moved": "已暂停 · 检测到鼠标移动",
   "Paused · Mouse click detected": "已暂停 · 检测到鼠标点击",
   "Paused · Keyboard input detected": "已暂停 · 检测到键盘输入",
@@ -997,10 +999,11 @@ const traditionalChinese = {
   "Install a vision model, then refresh or enter its model ID.":
     "請先安裝視覺模型，然後重新整理或輸入模型 ID。",
   Language: "語言",
-  "Takeover sensitivity": "手動接管靈敏度",
-  "Smart · Default": "智慧 · 預設",
-  "Smart ignores brief pointer bumps. Large or sustained movement pauses AnyDive. Choose Controller for stick drift.":
-    "智慧模式會忽略短暫誤觸。大幅或持續移動滑鼠時，AnyDive 會暫停。搖桿飄移時可選「控制器」。",
+  "Execution mode": "執行模式",
+  "Autonomous · Default": "自主執行 · 預設",
+  "Smart takeover": "智慧接管",
+  "Autonomous and Smart ignore brief pointer bumps. Large or sustained movements, clicks and typing pause the task.":
+    "自主執行和智慧接管都會忽略短暫誤觸。大幅或持續移動滑鼠、點擊或鍵盤輸入會暫停任務。",
   "Paused · Pointer moved": "已暫停 · 偵測到滑鼠移動",
   "Paused · Mouse click detected": "已暫停 · 偵測到滑鼠點擊",
   "Paused · Keyboard input detected": "已暫停 · 偵測到鍵盤輸入",

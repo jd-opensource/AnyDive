@@ -355,7 +355,10 @@ class Gemini {
     if (calls.every((c) => this.seen.has(c.id))) return;
     const single = !!(turn.builtin || turn.target);
     if (single && turn.pending) return;
-    if (turn.pending || turn.rounds + calls.length > 20)
+    if (
+      turn.pending ||
+      (turn.rounds + calls.length > 20 && !this.autonomous?.())
+    )
       throw Error("Paused. Ask to continue.");
     const ids = new Set();
     const batches = calls.map((c) => {

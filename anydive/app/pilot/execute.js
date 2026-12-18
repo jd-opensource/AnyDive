@@ -44,10 +44,8 @@ async function execute(steps, ctx, signal, receipt) {
     point,
     signal,
     alignPhysical: driver.alignPhysical,
-    taken: () => {
-      ctx.checkTarget?.();
-      return ctx.taken();
-    },
+    checkContext: () => ctx.checkTarget?.(),
+    taken: () => ctx.taken(),
     move: (p) => driver.move(p, false),
   });
   async function check(align = false) {

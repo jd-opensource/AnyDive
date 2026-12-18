@@ -349,17 +349,18 @@
             <label>Show AnyDive</label><kbd id="shortcut"></kbd>
           </div>
           <label class="row" for="pointerMode">
-            Takeover sensitivity
+            Execution mode
             <select id="pointerMode" aria-describedby="pointerHint">
-              <option value="smart">Smart · Default</option>
+              <option value="autonomous">Autonomous · Default</option>
+              <option value="smart">Smart takeover</option>
               <option value="sensitive">Sensitive · 5 px</option>
               <option value="standard">Standard · 10 px</option>
               <option value="controller">Controller · 16 px</option>
             </select>
           </label>
           <p id="pointerHint">
-            Smart ignores brief pointer bumps. Large or sustained movement
-            pauses AnyDive. Choose Controller for stick drift.
+            Autonomous and Smart ignore brief pointer bumps. Large or sustained
+            movements, clicks and typing pause the task.
           </p>
           <p id="appVersion"></p>
           <div id="controlOptions">

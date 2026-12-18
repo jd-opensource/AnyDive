@@ -1130,3 +1130,87 @@ test("Windows hides the bar and verifies alignment before Smart pointer dispatch
     );
   }
 });
+
+test("Autonomous Pilot replans from a fresh display without replaying the first key", async () => {
+  const f = setup([
+    batch(1, "press tab\npress enter"),
+    batch(2, 'done "updated"'),
+  ]);
+  let revision = 0;
+  f.pilot.env.displayRevision = () => revision;
+  f.ctx.mode = "autonomous";
+  f.ctx.driver.press = (key) => {
+    f.ctx.events.push(key);
+    revision++;
+  };
+  await f.pilot.ask("focus next");
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.messages, ["updated"]);
+  assert.deepEqual(f.ctx.events, ["tab"]);
+  assert.equal(f.frames(), 2);
+  const checkpoint = JSON.parse(f.requests[1][1][0].content);
+  assert.equal(checkpoint.history[0].completed, 1);
+  assert.match(checkpoint.history[0].error, /Display changed/);
+});
+test("Display changes discard obsolete streamed pointer actions and still allow the next request", async () => {
+  const f = setup([]);
+  let revision = 0,
+    sends = 0;
+  f.pilot.env.displayRevision = () => revision;
+  f.ctx.mode = "autonomous";
+  f.pilot.wire.send = async (...args) => {
+    if (++sends > 1) return batch(2, 'done "ok"');
+    const stream = args.at(-1);
+    revision++;
+    stream.feed("id1", "scroll -20,0\nclick");
+    await stream.queue;
+    return batch(1, "scroll -20,0\nclick");
+  };
+  await f.pilot.ask("task");
+  assert.deepEqual(f.ctx.events, []);
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.messages, ["ok"]);
+  assert.equal(f.frames(), 2);
+});
+test("Autonomous Pilot still releases buttons and modifiers on a stale frame", async () => {
+  const { Reobserve } = require("../app/input-guard");
+  const ctx = env();
+  ctx.mode = "autonomous";
+  ctx.checkTarget = () => {
+    if (ctx.events.length >= 2) throw new Reobserve();
+  };
+  await assert.rejects(
+    run("keydown shift\ndown\nmove 500,500\nup\nkeyup shift", ctx),
+    Reobserve,
+  );
+  assert.deepEqual(ctx.events, [
+    ["shift", true],
+    ["down", true],
+    ["down", false],
+    ["shift", false],
+  ]);
+});
+
+test("Autonomous Pilot detects physical takeover between Tab and Enter", async () => {
+  for (const kind of ["motion", "button", "keyboard"]) {
+    const ctx = env();
+    ctx.mode = "autonomous";
+    let clicks = 0,
+      typing = false;
+    ctx.driver.clickCount = () => clicks;
+    ctx.taken = () => typing && "Paused · Keyboard input detected";
+    ctx.driver.press = (key) => {
+      ctx.events.push(key);
+      if (kind === "button") clicks++;
+      if (kind === "keyboard") typing = true;
+    };
+    const read = ctx.point;
+    ctx.point = () =>
+      kind === "motion" && ctx.events.length ? { x: 140, y: 20 } : read();
+    await assert.rejects(
+      run("press tab\npress enter", ctx),
+      /Pointer moved|Mouse click|Keyboard input/,
+    );
+    assert.deepEqual(ctx.events, ["tab"]);
+  }
+});

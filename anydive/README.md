@@ -25,9 +25,11 @@ npm start
 - For a packaged Mac installation with a `.legacy-storage` marker, set `ANYDIVE_LEGACY_KEYCHAIN_NAME` to the old case-sensitive app name without the ` Safe Storage` suffix if saved keys use the old keychain service. Use the name only.
 - Migrate grammar and signing settings to `ANYDIVE_DSL_GRAMMAR` and `ANYDIVE_SIGN_IDENTITY` or `dist/.anydive-identity` respectively.
 
-## Takeover sensitivity
+## Execution mode
 
-Choose **Settings → Preferences → Takeover sensitivity**. Smart is the default and existing selections are preserved. A brief bump delays input until the pointer settles for 225 ms. Movement of 120 logical pixels or sustained movement for 300 ms pauses the task. Dragging and holding modifiers keep a 5-pixel limit. A detected click, typing or focusing the input bar pauses execution. Press Esc to pause at any time.
+Choose **Settings → Preferences → Execution mode**. Autonomous is the default. Previously saved selections are retained. Autonomous ignores brief bumps and bar focus alone. Large or sustained pointer movements, clicks and typing pause execution. Press **Esc** or **Stop** before using the same desktop. The 20-round cutoff is disabled, so longer tasks can incur more API charges. Display changes discard stale actions and prompt a fresh screenshot.
+
+In **Smart takeover**, a brief bump delays input until the pointer settles for 225 ms. Movement of 120 logical pixels or sustained movement for 300 ms pauses the task. Dragging and holding modifiers keep a 5-pixel limit. A detected click, typing or focusing the input bar pauses execution. Press Esc to pause at any time.
 
 ## macOS desktop permissions
 

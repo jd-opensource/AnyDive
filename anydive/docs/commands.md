@@ -75,16 +75,17 @@ Focus a scratch document before testing. Commands use the active application's k
 
 ## Gamepads and pointer drift
 
-Choose **Settings → Preferences → Takeover sensitivity**. Smart is the default. Existing selections are preserved.
+Choose **Settings → Preferences → Execution mode**. Autonomous is the default. Existing selections are preserved.
 
 | Setting | When to use it |
 | --- | --- |
-| Smart | Ignores small bumps. After a movement over 5 logical pixels, input waits for 225 ms of quiet. A displacement of 120 pixels or sustained movement for 300 ms pauses the task. Drags and held modifiers keep the 5-pixel limit. |
+| Autonomous | Ignores brief bumps and bar focus alone. Pauses on deliberate movement, clicks or typing. |
+| Smart takeover | Ignores small bumps. After a movement over 5 logical pixels, input waits for 225 ms of quiet. A displacement of 120 pixels or sustained movement for 300 ms pauses the task. Drags and held modifiers keep the 5-pixel limit. |
 | Sensitive | Pauses beyond 5 logical pixels during actions or 6 while waiting for a model. |
 | Standard | Allows up to 10 logical pixels of movement. |
 | Controller | Allows up to 16 logical pixels during an action. While waiting for a model, it also follows slow drift up to 25 pixels per second, with a hard stop beyond 64 pixels from the starting point. |
 
-Try `scroll down` on a long page with the stick at rest. Then try a voice command. A larger movement or focusing the bar still pauses work. Use **Stop** in the tray to end a session. Windows ignores gamepad button states when checking for typing. If a controller profile holds down a keyboard key, that still counts as keyboard input.
+Try `scroll down` on a long page with the stick at rest. Then try a voice command. In Controller mode a larger movement or focusing the bar still pauses work. Use **Stop** in the tray to end a session. Windows ignores gamepad button states when checking for typing. If a controller profile holds down a keyboard key, that still counts as keyboard input.
 
 ## Capture the screen
 
