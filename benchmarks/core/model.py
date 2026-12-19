@@ -420,6 +420,54 @@ def _extract_cached_tokens(usage: Any) -> int | None:
     return None
 
 
+def apply_effort_to_payload(
+    payload: dict[str, Any],
+    *,
+    profile: ModelProfile,
+    effort: str | None,
+) -> dict[str, Any]:
+    """Translate abstract reasoning effort onto provider-specific request fields.
+
+    Binary thinking backends (Qwen vLLM ``chat_template_kwargs``, DashScope
+    ``enable_thinking``, DeepSeek ``thinking``) disable chain-of-thought on
+    ``none`` / ``low`` cruise turns and enable it on ``medium`` / ``high`` /
+    ``xhigh`` turns without leaking unsupported ``reasoning_effort`` keys.
+    OpenAI-style endpoints receive standard ``none | low | medium | high``
+    values (clamping internal ``xhigh`` to ``high``).
+    """
+    if not effort or effort == "default":
+        return payload
+
+    enable_binary_thinking = effort not in ("none", "low")
+    wire_effort = "high" if effort == "xhigh" else effort
+    model_id = str(payload.get("model") or "").lower()
+    base_model = model_id.rsplit("/", 1)[-1]
+    is_qwen_model = base_model.startswith("qwen")
+    supports_openai_effort = (
+        "reasoning_effort" in payload
+        or "reasoning_effort" in profile.extra_body
+        or base_model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+    )
+
+    if isinstance(payload.get("chat_template_kwargs"), dict):
+        ctk = dict(payload["chat_template_kwargs"])
+        ctk["enable_thinking"] = enable_binary_thinking
+        ctk.pop("reasoning_effort", None)
+        payload["chat_template_kwargs"] = ctk
+        payload.pop("reasoning_effort", None)
+    elif "enable_thinking" in payload or "thinking_budget" in payload or is_qwen_model:
+        payload["enable_thinking"] = enable_binary_thinking
+        if not enable_binary_thinking:
+            payload.pop("thinking_budget", None)
+        payload.pop("reasoning_effort", None)
+    elif profile.name.startswith("deepseek") or isinstance(payload.get("thinking"), dict):
+        payload["thinking"] = {"type": "enabled" if enable_binary_thinking else "disabled"}
+        payload.pop("reasoning_effort", None)
+    elif supports_openai_effort:
+        payload["reasoning_effort"] = wire_effort
+    return payload
+
+
 class ModelTransport(ABC):
     @property
     @abstractmethod
@@ -545,9 +593,7 @@ class OpenAIChatTransport(ModelTransport):
         }
         if self._stream:
             payload.setdefault("stream_options", {"include_usage": True})
-        if effort and effort != "default":
-            payload["reasoning_effort"] = effort
-        return payload
+        return apply_effort_to_payload(payload, profile=profile, effort=effort)
 
     async def generate(
         self,

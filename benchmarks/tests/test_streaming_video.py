@@ -536,6 +536,113 @@ class StreamingVideoTests(unittest.IsolatedAsyncioTestCase):
         non_cancelled = [t for t in rec.turns if not t.cancelled]
         self.assertTrue(all(t.ttft_s is not None for t in non_cancelled))
 
+    def test_phase_aware_adaptive_effort_holds_escalation_until_coarse_action(self) -> None:
+        ctrl = AdaptiveEffortController(initial="low", enabled=True)
+        self.assertEqual(ctrl.current, "low")
+        # Fine manipulation / gripper action escalates to medium and holds across its own reached frame.
+        self.assertEqual(ctrl.on_action(is_fine=True), "medium")
+        self.assertEqual(ctrl.on_outcome("reached", 0.05), "medium")
+        # A subsequent coarse move unlocks relaxation so strong visual progress drops back to low.
+        self.assertEqual(ctrl.on_action(is_fine=False), "medium")
+        self.assertEqual(ctrl.on_outcome("reached", 0.05), "low")
+        # Mid-task instruction update escalates and holds across intermediate preempted frames.
+        self.assertEqual(ctrl.on_event("instruction_update"), "medium")
+        self.assertEqual(ctrl.on_outcome("preempted", 0.06), "medium")
+        # Repeated stalls escalate further to xhigh, and reset() restores the initial gear.
+        ctrl.on_outcome("stopped", 0.001)
+        self.assertEqual(ctrl.on_outcome("stopped", 0.001), "xhigh")
+        self.assertEqual(ctrl.reset(), "low")
+
+    async def test_forked_side_channel_and_pause_resume_preserve_main_prefix(self) -> None:
+        worker = _FakeStreamingLiberoWorker(succeed_after_actions=2, ticks_per_action=6)
+        env = StatefulStreamingLiberoEnv(backend=worker)
+        ep = EpisodeSpec(
+            benchmark="libero_streaming",
+            data_source="libero_spatial",
+            env_class=env.spec.env_class,
+            env_args={"suite": "libero_spatial", "task_id": 0, "trial_id": 0},
+        )
+        act_json = json.dumps(
+            {"arm": {"x": 5.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}, "gripper": {"width": 0.0}}
+        )
+        action_call_histories: list[list[str]] = []
+        side_call_prefixes: list[str] = []
+
+        def respond(messages: list[dict[str, Any]], idx: int) -> ModelTurnResult:
+            _ = idx
+            last_txt = str(messages[-1]["content"][0]["text"])
+            if "READ-ONLY SIDE-CHANNEL QUERY" in last_txt:
+                if "TRIGGER_SIDE_ERROR" in last_txt:
+                    raise RuntimeError("side gateway timeout")
+                side_call_prefixes.append(str(messages[0]["content"]))
+                return ModelTurnResult(
+                    text="<think>quick check</think>The black bowl is to the left of the plate.",
+                    prompt_tokens=1200,
+                    cached_tokens=1050,
+                    completion_tokens=16,
+                    wall_time_s=0.02,
+                    ttft_s=0.01,
+                )
+            asst_texts = [str(m["content"]) for m in messages if m["role"] == "assistant"]
+            action_call_histories.append(asst_texts)
+            return ModelTurnResult(
+                text=f"```json\n{act_json}\n```",
+                prompt_tokens=1100,
+                cached_tokens=900 if asst_texts else 0,
+                completion_tokens=36,
+                reasoning_tokens=10,
+                wall_time_s=0.03,
+                ttft_s=0.01,
+            )
+
+        agent = StreamingDuplexAgent(
+            MockPolicyTransport(responder=respond, simulated_delay_s=0.03),
+            config=StreamingAgentConfig(
+                stream_hz=20.0,
+                realtime_pacing=True,
+                replan_during_motion=False,
+                interrupt_on_scene_change=False,
+                stable_system_prompt=True,
+                adaptive_effort=True,
+                initial_effort="low",
+                max_wall_s=3.5,
+                max_actions=5,
+            ),
+        )
+        events = [
+            EnvEvent(t_sim=0.10, kind="pause", payload={}),
+            EnvEvent(
+                t_sim=0.15,
+                kind="readonly_query",
+                payload={"question": "Where is the black bowl?"},
+            ),
+            EnvEvent(
+                t_sim=0.18,
+                kind="readonly_query",
+                payload={"question": "TRIGGER_SIDE_ERROR"},
+            ),
+            EnvEvent(t_sim=0.25, kind="resume", payload={}),
+        ]
+        rec = await agent.run_episode(env, ep, scheduled_events=events)
+        self.assertTrue(rec.success)
+        self.assertGreaterEqual(rec.metrics["action_preemptions"], 1)
+        self.assertEqual(rec.metrics["side_channel_queries"], 1)
+        traces = rec.metrics["side_channel_traces"]
+        self.assertEqual(len(traces), 2)
+        ok_traces = [t for t in traces if not t.get("error")]
+        err_traces = [t for t in traces if t.get("error")]
+        self.assertEqual(len(ok_traces), 1)
+        self.assertEqual(len(err_traces), 1)
+        self.assertIn("side gateway timeout", err_traces[0]["error"])
+        self.assertEqual(ok_traces[0]["answer"], "The black bowl is to the left of the plate.")
+        self.assertEqual(ok_traces[0]["cached_tokens"], 1050)
+        # Side-channel Q&A must never leak into the main control trajectory's assistant history.
+        for hist in action_call_histories:
+            for msg in hist:
+                self.assertNotIn("left of the plate", msg)
+        non_cancelled = [t for t in rec.turns if not t.cancelled]
+        self.assertTrue(all(t.effort in ("low", "medium", "high", "xhigh") for t in non_cancelled))
+
 
 if __name__ == "__main__":
     unittest.main()

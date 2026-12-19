@@ -103,6 +103,7 @@ class RealtimeVoiceSession:
 
         item = str(event.get("item_id") or "")
         if kind == "input_audio_buffer.speech_started":
+            await self.console.on_speech_started()
             if self.revision != self.console.rev:
                 self.segments.clear()
             self.revision = self.console.rev
@@ -119,8 +120,18 @@ class RealtimeVoiceSession:
             return
 
         if kind == "conversation.item.input_audio_transcription.failed":
+            self.segments.pop(item, None)
+            if any(val is None for val in self.segments.values()):
+                return
+            parts = [val.strip() for val in self.segments.values() if val and val.strip()]
             self.segments.clear()
-            await self._emit("Transcription failed. Continuing the current task.")
+            if parts:
+                utterance = " ".join(parts)
+                self.revision = await self.console.instruct(utterance, source="voice")
+                await self._emit(utterance, transcript=True)
+            else:
+                self.revision = await self.console.on_speech_aborted()
+                await self._emit("Transcription failed. Continuing the current task.")
             return
 
         if kind != "conversation.item.input_audio_transcription.completed":
@@ -133,6 +144,7 @@ class RealtimeVoiceSession:
         parts = [val.strip() for val in self.segments.values() if val and val.strip()]
         self.segments.clear()
         if not parts:
+            self.revision = await self.console.on_speech_aborted()
             await self._emit("No speech detected. Still listening…")
             return
 
