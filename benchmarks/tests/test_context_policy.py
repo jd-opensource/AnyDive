@@ -12,6 +12,7 @@ from benchmarks.core.model import (
     get_profile,
     serialize_openai_messages,
 )
+from benchmarks.core.protocol import JsonBlockProtocol
 from benchmarks.core.schema import CameraFrame
 
 
@@ -90,6 +91,24 @@ class ContextPolicyTests(unittest.TestCase):
         out = policy.prepare(msgs, profile=get_profile("qwen3_vl"))
         self.assertEqual(len(out), 7)
         self.assertIn("[COMPACTED HISTORY]", out[1]["content"])
+
+    def test_compaction_preserves_complete_instruction_updates(self) -> None:
+        profile = get_profile("qwen3_vl")
+        update = "INSTRUCTION UPDATED — " + "move slowly " * 15 + "\n\nPick the green mug."
+        for spec in ("compaction:1", "compaction:1:2"):
+            for notes in ([update], ["User says: wait", update]):
+                with self.subTest(spec=spec, notes=notes):
+                    msgs = _make_dialog(5)
+                    msgs[0]["content"] = "Pick up the bowl."
+                    msgs[1]["content"][0]["text"] = JsonBlockProtocol.turn_text(
+                        {"arm": {"x": 42}}, event_notes=notes
+                    )
+                    prepared = build_context_policy(spec).prepare(msgs, profile=profile)
+                    self.assertEqual(prepared[0], msgs[0])
+                    summary = prepared[1]["content"]
+                    self.assertIn("[COMPACTED HISTORY]", summary)
+                    self.assertIn("[EVENT] " + update, summary)
+                    self.assertNotIn('"x": 42', summary)
 
     def test_gpt6_terra_profile_and_jpeg_encoding(self) -> None:
         from PIL import Image

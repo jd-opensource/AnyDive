@@ -164,7 +164,6 @@ class LiveConsoleConfig:
     max_concurrent_requests: int = 2
     early_dispatch_on_json: bool = True
     interrupt_on_scene_change: bool = True
-    stable_system_prompt: bool = False
     max_requests_per_goal: int = 60
     decision_model_label: str = "model"
     realtime_base_url: str | None = None
@@ -173,6 +172,7 @@ class LiveConsoleConfig:
     transcription_model: str = "gpt-4o-mini-transcribe"
     voice_silence_ms: int = 450
     sampling: dict[str, Any] | None = None
+    stable_system_prompt: bool = False
 
 
 @dataclass(eq=False)

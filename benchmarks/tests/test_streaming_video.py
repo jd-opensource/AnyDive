@@ -14,7 +14,7 @@ from benchmarks.core.duplex_agent import (
     make_early_action_predicate,
 )
 from benchmarks.core.model import MockPolicyTransport, ModelTurnResult
-from benchmarks.core.schema import ClockMode, EnvEvent, EpisodeSpec
+from benchmarks.core.schema import ClockMode, EnvEvent, EpisodeSpec, TurnTrace
 from benchmarks.core.streaming import (
     AdaptiveFrameGate,
     CameraFrame,
@@ -123,6 +123,15 @@ class _FakeStreamingLiberoWorker:
 
 
 class StreamingVideoTests(unittest.IsolatedAsyncioTestCase):
+    def test_positional_turn_fields_remain_compatible(self) -> None:
+        result = ModelTurnResult("reply", "", 100, 20, 5, 0.3, "stop")
+        self.assertEqual((result.completion_tokens, result.wall_time_s, result.finish_reason), (20, 0.3, "stop"))
+        self.assertIsNone(result.cached_tokens)
+        action = {"arm": {"x": 1.0}}
+        trace = TurnTrace(1, 0, 0, 0, 0, 0, 0, 100, 20, 5, action)
+        self.assertEqual((trace.completion_tokens, trace.reasoning_tokens, trace.action), (20, 5, action))
+        self.assertIsNone(trace.ttft_s)
+
     def test_frame_gate_and_ring_buffer(self) -> None:
         ring = FrameRingBuffer(maxlen=2)
         gate = AdaptiveFrameGate(motion_threshold=0.05, interrupt_threshold=0.2, heartbeat_s=5.0)

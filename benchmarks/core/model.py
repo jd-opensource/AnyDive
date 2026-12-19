@@ -339,8 +339,13 @@ class CompactionPolicy(ContextPolicy):
             if role == "user":
                 turn_no += 1
                 text_parts = _extract_text(msg.get("content"))
-                first_line = text_parts.splitlines()[0] if text_parts else ""
-                summary_lines.append(f"Turn {turn_no} obs: {first_line[:160]}")
+                if text_parts.startswith("[EVENT] "):
+                    # turn_text ends with the state and reminder. Split from the
+                    # right so multiple events and multiline goals survive intact.
+                    observation = text_parts.rsplit("\n\n", 2)[0]
+                else:
+                    observation = text_parts.splitlines()[0][:160] if text_parts else ""
+                summary_lines.append(f"Turn {turn_no} obs: {observation}")
             elif role == "assistant":
                 cleaned = strip_think_tags(_extract_text(msg.get("content")))
                 compact = " ".join(cleaned.split())
@@ -393,14 +398,14 @@ class ModelTurnResult:
     text: str
     reasoning_text: str = ""
     prompt_tokens: int = 0
-    cached_tokens: int | None = None
     completion_tokens: int = 0
     reasoning_tokens: int = 0
     wall_time_s: float = 0.0
-    ttft_s: float | None = None
     finish_reason: str | None = None
     opaque_reasoning: Any = None
     early_stopped: bool = False
+    cached_tokens: int | None = None
+    ttft_s: float | None = None
 
 
 def _extract_cached_tokens(usage: Any) -> int | None:

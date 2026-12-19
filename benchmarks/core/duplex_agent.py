@@ -88,9 +88,9 @@ class StreamingAgentConfig:
     interrupt_on_scene_change: bool = True
     adaptive_effort: bool = False
     initial_effort: str = "xhigh"
-    stable_system_prompt: bool = False
     video_frames_per_turn: int = 2
     sampling: dict[str, Any] | None = None
+    stable_system_prompt: bool = False
 
 
 _ANGLE_QUANTITIES = frozenset({"roll", "pitch", "yaw"})
