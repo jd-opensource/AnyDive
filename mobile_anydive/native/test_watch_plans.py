@@ -52,7 +52,7 @@ class WatchPlans(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.ctl.observers[GOAL].outcomes)
         self.model.decide.assert_awaited_once()
         ctx = self.model.decide.await_args.args[1]
-        self.assertTrue(ctx["watch"] and ctx["prepare_message"] and ctx["action_plan"])
+        self.assertTrue(ctx["watch"] and ctx["follow_up"] and ctx["action_plan"])
         self.assertEqual(self.sent, [("type", "你好"), ("tap", [826, 527])])
         self.assertEqual(self.ctl.observers[GOAL].outcomes[-1]["outcome"], "pressed")
         self.assertTrue(self.ctl.watching)
@@ -70,7 +70,7 @@ class WatchPlans(unittest.IsolatedAsyncioTestCase):
         await self.ctl.start(goal)
         await self.until(lambda: self.ctl.observers[goal].outcomes)
         self.model.decide.assert_awaited_once()
-        self.assertFalse(self.model.decide.await_args.args[1]["prepare_message"])
+        self.assertTrue(self.model.decide.await_args.args[1]["follow_up"])
         self.assertEqual(self.sent, [("tap", [780, 520])])
 
     async def test_preview_reminder_legacy_and_read_only_do_not_accept_proposals(self):
@@ -162,11 +162,32 @@ class WatchPlans(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(watch.same_in_flight("测试|在吗|10:02", "测试|在吗|10:01"))
         self.assertFalse(watch.same_in_flight("测试|在吗|10:01", "测试|几点|10:01"))
 
-    def test_group_preview_and_member_are_the_same_observation(self):
+    def test_width_variants_never_duplicate_a_reply(self):
+        first = "工作群|甲：开会吗？|10:01"
+        second = "工作群|甲: 开会吗?|10:01"
+        self.assertTrue(watch.same_event(first, second))
+        self.assertTrue(watch.same_in_flight(first, second))
+        for different in ("私聊|甲: 开会吗?|10:01", "工作群|乙: 开会吗?|10:01",
+                          "工作群|甲: 开会吗?|10:02", "工作群|甲: 开会吗!|10:01",
+                          "工作群|甲: 开会吗|10:01"):
+            self.assertFalse(watch.same_event(first, different))
+
+    async def test_second_rendering_after_receipt_cannot_reopen_job(self):
+        self.model.decide.side_effect = [propose("测试|在吗？|10:01"), propose("测试|在吗?|10:01")]
+        await self.ctl.start(GOAL)
+        monitor = self.ctl.observers[GOAL]
+        await self.until(lambda: monitor.outcomes)
+        self.phone.publish(frame(2, "gray", size=(864,966)))
+        await self.until(lambda: self.model.decide.await_count == 2)
+        await asyncio.sleep(.05)
+        self.assertEqual(self.sent, [("type", "你好"), ("tap", [826,527])])
+        self.assertEqual(len(monitor.outcomes), 1)
+
+    def test_group_preview_and_private_message_are_distinct_destinations(self):
         member = "甲|明天见|下午3:07"
         for preview in ("测试群|甲：明天见|3:07", "测试群|甲: 明天见|下午3:07", "测试群|甲：明天见|通知横幅"):
-            self.assertTrue(watch.same_in_flight(member, preview))
-            self.assertTrue(watch.same_in_flight(preview, member))
+            self.assertFalse(watch.same_in_flight(member, preview))
+            self.assertFalse(watch.same_in_flight(preview, member))
         for distinct in ("测试群|甲：明天见|3:08", "乙|明天见|下午3:07", "甲|明天见|上午3:07",
                          "测试群|甲：明天见！|3:07", "测试群|乙：明天见|3:07"):
             self.assertFalse(watch.same_in_flight(member, distinct))
@@ -186,7 +207,7 @@ class WatchPlans(unittest.IsolatedAsyncioTestCase):
 
         async def decide(scene, ctx, **kw):
             if scene.seq == 1:
-                return propose("甲|在吗|下午3:07")
+                return propose("测试|甲：在吗|下午3:07")
             if scene.seq == 2:
                 delayed.set()
                 await release.wait()

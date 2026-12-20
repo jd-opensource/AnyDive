@@ -4,6 +4,7 @@ import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone, timedelta
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,12 @@ from ..models import Models
 
 # asyncio copies this context into each new command, action and speculative reader.
 _context = ContextVar("phone_trace", default=None)
+_sink = ContextVar("phone_event_sink", default=None)
 _CST = timezone(timedelta(hours=8))
 FRAME_LIMIT = 20
 _FRAME_NAME = re.compile(r"[0-9a-f]{12}-f[0-9]{1,20}\.jpg")
 _COMMANDS = frozenset(
-    "tap hold swipe type plan propose focus replace select_all back home recents enter backspace wait ask done draft trigger watch notify skip continue".split()
+    "tap hold swipe type plan propose focus locate replace select_all back home recents enter backspace wait ask done trigger watch notify skip continue".split()
 )
 _SAFE_REASONS = frozenset(
     (
@@ -71,6 +73,16 @@ def enabled():
     return bool(_context.get() and "sid" in _context.get())
 
 
+@contextmanager
+def event_sink(write):
+    """Route the whole asyncio task tree to a private metadata-only writer."""
+    token = _sink.set(write)
+    try:
+        yield
+    finally:
+        _sink.reset(token)
+
+
 def elapsed(start):
     return round(1000 * (monotonic() - start))
 
@@ -88,6 +100,9 @@ def event(name, **fields):
         return
     record = _record(name, fields)
     try:
+        if _sink.get() is not None:
+            _sink.get()(record)
+            return
         print(json.dumps(record, ensure_ascii=False, separators=(",", ":")), flush=True)
     except (OSError, TypeError, ValueError):
         pass  # A full log volume must not break control or audio.
@@ -96,7 +111,7 @@ def event(name, **fields):
 def text(name, value, **fields):
     """Only explicitly selected strings. Never print to the public event stream."""
     path = os.environ.get("ANYDIVE_TEXT_LOG")
-    if not path or not enabled() or not isinstance(value, str):
+    if _sink.get() is not None or not path or not enabled() or not isinstance(value, str):
         return
     value = re.sub(r"sk-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{32}\.[0-9a-f]{64}", "[已隐藏密钥]", value)
     record = _record(name, fields)
@@ -114,7 +129,7 @@ def text(name, value, **fields):
 
 
 def _store_frame(folder, sid, frame):
-    """Single handset writer. File mtimes preserve last use across restarts."""
+    """Keep the rolling screenshot history consistent across local sessions."""
     name = f"{sid}-f{frame.seq}.jpg"
     if not _FRAME_NAME.fullmatch(name):
         raise ValueError("invalid frame identity")
@@ -123,6 +138,15 @@ def _store_frame(folder, sid, frame):
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
             or info.st_mode & 0o077):
         raise OSError("private directory required")
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return _write_frame(folder, name, frame)
+    finally:
+        os.close(fd)
+
+
+def _write_frame(folder, name, frame):
     recent = {}
     for path in folder.iterdir():
         if not _FRAME_NAME.fullmatch(path.name):
@@ -153,7 +177,7 @@ def _store_frame(folder, sid, frame):
 
 def submitted(name, frames, *, model, label="", **fields):
     """Record only completed client writes. No headers, audio or image data in JSON."""
-    if not enabled() or not os.environ.get("ANYDIVE_TEXT_LOG"):
+    if _sink.get() is not None or not enabled() or not os.environ.get("ANYDIVE_TEXT_LOG"):
         return
     folder = os.environ.get("ANYDIVE_FRAME_DIR")
     images = []
@@ -166,6 +190,13 @@ def submitted(name, frames, *, model, label="", **fields):
                 event("trace.error", frame=frame.seq)
         images.append(dict(frame=frame.seq, file=saved, age_ms=elapsed(frame.when)))
     text(name, label, model=model, images=images, **fields)
+
+
+def safe_reason(message):
+    return message in _SAFE_REASONS or bool(re.fullmatch(
+        r"已达 [0-9]{1,3} (?:次决策|个动作)上限，等待新指令|Terra 请求失败 HTTP [1-5][0-9]{2}",
+        message,
+    ))
 
 
 def failure(exc):
@@ -185,10 +216,7 @@ def failure(exc):
         details["reason"] = "队列已满"
     elif type(exc) in (ValueError, RuntimeError, ConnectionError):
         message = str(exc)
-        if message in _SAFE_REASONS or re.fullmatch(
-            r"已达 [0-9]{1,3} (?:次决策|个动作)上限，等待新指令|Terra 请求失败 HTTP [1-5][0-9]{2}",
-            message,
-        ):
+        if safe_reason(message):
             details["reason"] = message
     return details
 

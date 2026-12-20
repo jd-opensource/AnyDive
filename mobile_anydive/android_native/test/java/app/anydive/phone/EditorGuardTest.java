@@ -11,6 +11,12 @@ public final class EditorGuardTest {
     }
 
     public static void main(String[] args) {
+        check(EditorGuard.emptyDraft("", 0));
+        check(!EditorGuard.emptyDraft(null, 0));
+        check(!EditorGuard.emptyDraft("", 1));
+        check(!EditorGuard.emptyDraft("", -1));
+        check(!EditorGuard.emptyDraft("原有草稿", 0));
+        check(!EditorGuard.emptyDraft(" ", 0));
         check(EditorGuard.ordinaryInput(TEXT));
         check(!EditorGuard.ordinaryInput(InputType.TYPE_NULL));
         check(!EditorGuard.ordinaryInput(TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));

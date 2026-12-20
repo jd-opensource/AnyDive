@@ -5,31 +5,46 @@ from collections import deque
 import re
 from time import monotonic
 from . import diagnostics as log
-from . import messaging, plans, watch
+from . import intent, navigation, plans, safety, speech, watch
 from .plans import UnsupportedAction
-from ..android import changed, W, H
+from .intent import Reference, answer_only
+from ..android import changed, invalidated, swipe_changed, W, H
 from .duplex import DECISION_LIMIT_MESSAGE, MAX_DECISIONS, Duplex
 
 MAX_ACTIONS = 50
 
+
 def is_stop(text):
+    if re.fullmatch(r"(?:请|先|你|帮我)*(?:停|暂停|停止)(?:一下|下来)?[，,。\s]+"
+                    r"(?:别|不用|不要)(?:再|继续)?(?:回|回复|发|发送|监控|盯着)了?[。！! ]*", text.strip()):
+        return True
     return text.strip().rstrip("。！!").lower() in (
         "停止", "停", "暂停", "停下", "停止监控", "取消监控", "结束监控",
         "不用监控了", "取消发送", "stop", "cancel", "取消", "全部停止", "全部取消",
     )
 
 
-def plan_context(text, previous, history, feedback, message, evidence=None, *, targets=False):
+def recent_frames(device, frame, handset=True):
+    for past in reversed(device.recent):
+        if (past.seq < frame.seq and frame.when - past.when < 2.5
+                and (handset or changed(past, frame))):
+            return [past]
+    return []
+
+
+def plan_context(text, previous, history, feedback, evidence=None, *, targets=False, reference=None):
+    limit = safety.constraint(text)
     context = dict(previous_requests=previous, current_request=text,
-                   recent_actions=list(history)[-8:], feedback=feedback)
-    if message:
-        context.update(prepare_message=True, send_mode=messaging.mode(text))
-        if not evidence and messaging.SEND_VISIBLE.fullmatch(text):
-            context["send_visible_draft"] = True
-        if evidence:
-            context["watch_evidence"] = evidence
-    if targets and (not message or (context["send_mode"] == "automatic"
-                                   and not context.get("send_visible_draft"))):
+                   recent_actions=list(history)[-8:], feedback=feedback, submission_limit=limit)
+    if reference and not evidence and targets and (data := reference.resolve(text)):
+        context["reference_data"] = data
+    if evidence:
+        context["watch_evidence"] = evidence
+        if title := watch.conversation(evidence):
+            context["watch_conversation"] = title
+    if limit == "existing":
+        context.update(previous_requests=[], recent_actions=[])
+    if targets:
         context["action_plan"] = True
     return context
 
@@ -90,20 +105,24 @@ class Controller:
         self.watching = False
         self.monitor = None
         self.handset = getattr(device, "handset", False)
-        self.draft = None
+        self.pending_submission = None
         self.pending = None
         self.active = None
         self.rev = 0
         self.job = None
         self.history = deque(maxlen=8)
         self.requests = deque(maxlen=3)
+        self.reference = None
         self.parallel = False
         self.on_scene = None
         self.outcome = "unknown"
         self.latest_evidence = None
         self.evidence_seq = 0
+        self.trigger_frame = None
         self.proposal = None
-        self.reply_started = False
+        self.effect_started = False
+        self.clarification = False
+        self.lookup = None
         self.following = asyncio.Event()
 
     def guard(self, rev):
@@ -111,6 +130,7 @@ class Controller:
             raise asyncio.CancelledError
 
     async def stop(self):
+        self.pending_submission = None
         self.monitor = None
         self.rev += 1
         job, self.job = self.job, None
@@ -127,6 +147,12 @@ class Controller:
         rev = self.rev
         return Duplex(self.device, self.model, lambda: self.guard(rev), handset=self.handset)
 
+    def lookup_goal(self, text):
+        if (self.handset and getattr(self.device, "visual_only", False)
+                and getattr(self.device, "unified", False)
+                and not getattr(self.device, "fast_demo", False)):
+            return intent.lookup(text)
+
     async def discard_preview(self):
         pending, self.pending = self.pending, None
         if pending:
@@ -137,7 +163,7 @@ class Controller:
         # completed TASK starts run().
         if (
             not self.duplex
-            or (self.continuous and (watch.requested(text) or messaging.MESSAGE.search(text)))
+            or (self.continuous and (watch.requested(text) or safety.confirmation(text)))
             or self.job is not None
             or self.pending
             or not self.device.online
@@ -146,14 +172,10 @@ class Controller:
         ):
             return
         self.pending = self.planner()
-        context = dict(
-            previous_requests=list(self.requests),
-            current_request=text,
-            recent_actions=list(self.history),
-            feedback="",
-        )
-        if getattr(self.device, "action_plan", False) and not messaging.MESSAGE.search(text):
-            context["action_plan"] = True
+        context = plan_context(text, list(self.requests), self.history, "",
+                               targets=plans.supported(self.device), reference=self.reference)
+        if goal := self.lookup_goal(text):
+            context["lookup_only"] = goal
         with log.scope(task=self.rev):
             self.pending.prefetch(self.device.frame, context, "voice")
 
@@ -164,10 +186,9 @@ class Controller:
             return
         interrupted = self.job and not self.job.done()
         suspended = self.monitor if interrupted else None
-        confirm = self.continuous and text.strip().rstrip("。！!") == messaging.CONFIRM
-        draft, self.draft = self.draft, None
-        if (voice and self.pending and not confirm and not watch.requested(text)
-                and not (self.continuous and messaging.MESSAGE.search(text))):
+        confirm = (self.handset or self.continuous) and safety.confirmation(text)
+        submission, self.pending_submission = self.pending_submission, None
+        if voice and self.pending and not confirm and not watch.requested(text):
             planner, self.pending = self.pending, None
         else:
             await self.stop()
@@ -179,7 +200,7 @@ class Controller:
         self.active = planner
         with log.scope(task=self.rev):
             self.job = asyncio.create_task(self.run(
-                self.rev, text, voice, planner, confirm=confirm, draft=draft
+                self.rev, text, voice, planner, confirm=confirm, submission=submission
             ))
 
     async def manual(self, line):
@@ -189,45 +210,47 @@ class Controller:
             return
         rev = self.rev
         await self.device.act(cmd, arg, None, lambda: self.guard(rev))
+        self.reference = None
         self.history.append("User: " + line)
         await self.emit("status", state="ready", text="已手动接管")
 
-    async def run(self, rev, text, voice, planner, *, confirm=False, draft=None, trigger=None):
+    async def run(self, rev, text, voice, planner, *, confirm=False, submission=None, trigger=None):
+        self.voice = voice
         start = monotonic()
         log.event("task.start", source="voice" if voice else "text", duplex=self.duplex)
         log.text("task.input", text, source="voice" if voice else "text")
         self.actions = 0
         try:
             if is_stop(text):
+                self.reference = None
                 self.monitor = None
                 await self.emit("status", state="stop", text="已停止")
                 log.event("task.stop", ms=log.elapsed(start))
                 return
             if not 0 < len(text) <= 500:
                 raise ValueError("请输入 1 至 500 个字符")
-            if (self.handset or self.continuous) and (reason := messaging.protected_reason(text)):
+            self.lookup = None if trigger or confirm else self.lookup_goal(text)
+            if (self.handset or self.continuous) and (reason := safety.protected_reason(text)):
+                self.reference = None
                 await self.emit("result", state="ask", text=f"涉及{reason}，请本人处理",
                                 ms=log.elapsed(start), total=log.elapsed(start))
                 log.event("task.result", result="ask", actions=0, ms=log.elapsed(start))
                 return
             if self.continuous and not trigger and watch.requested(text):
                 self.monitor = watch.Monitor(text)
-            if not confirm:
-                await self.emit("user", text="正在处理新消息" if trigger else text, voice=voice)
+            await self.emit("user", text="正在处理监控事件" if trigger else text, voice=voice)
             previous = list(self.requests)
             self.requests.append(text)
             observing = self.monitor is not None and self.monitor.text == text
             while True:
                 self.guard(rev)
+                self.outcome = "unknown"
                 evidence = trigger
                 if observing:
                     text = self.monitor.text
                     self.watching = True
                     try:
-                        evidence = await watch.observe(
-                            self, rev, self.monitor, self.device.control and bool(messaging.MESSAGE.search(text))
-                            and messaging.mode(text) != "unsent"
-                        )
+                        evidence = await watch.observe(self, rev, self.monitor)
                     finally:
                         self.watching = False
                     if evidence is None:
@@ -236,40 +259,41 @@ class Controller:
                     # Returning from a different command must not transfer its
                     # goals, recipients or contact details to a new reply.
                     previous = []
-                    await self.emit("user", text="正在处理新消息", voice=False)
+                    await self.emit("user", text="正在处理监控事件", voice=False)
                 began = monotonic()
                 try:
                     if confirm:
-                        summary = await messaging.confirm(self, rev, draft, voice)
-                        self.actions += 1
-                        outcome = "pressed"
+                        outcome, summary = await plans.confirm(self, rev, submission)
                         confirm = False
                     else:
-                        # A message cycle has its own budget and does not use
-                        # speculative reads from the previous trigger.
+                        # A triggered action cannot reuse another event's prediction.
                         outcome, summary = await self._execute(
                             rev, text, previous, None if observing else planner, evidence
                         )
-                except messaging.Takeover as exc:
+                except safety.Takeover as exc:
                     outcome, summary = "ask", str(exc)
-                except messaging.SendSkipped as exc:
-                    log.event("message.skipped")
+                except safety.Blocked as exc:
+                    log.event("plan.blocked")
                     outcome, summary = "skip", str(exc)
                 except (TimeoutError, ConnectionError) as exc:
                     if not (observing or trigger) or not self.device.online or not self.device.control:
                         raise
                     log.event("watch.skipped", **log.failure(exc))
-                    outcome, summary = "skip", "本次请求中断，不重发，继续监控"
+                    outcome = "uncertain" if self.outcome == "uncertain" else "skip"
+                    summary = "本次请求中断，不重发，继续监控"
                 self.guard(rev)
                 self.outcome = outcome
-                self.reply_started = True
+                self.reference = (None if observing or trigger or submission else
+                                  Reference.capture(text, outcome, summary))
+                self.effect_started = True
                 if observing and evidence:
                     self.monitor.finish(evidence, outcome)
                 resume = (self.monitor is not None and outcome != "ask"
-                          and not (observing and watch.ONCE.search(text)))
+                          and not (observing and watch.one_shot(text)))
                 log.event("watch.cycle" if resume or trigger else "task.result",
                           result=outcome, actions=self.actions, ms=log.elapsed(start))
-                await self.emit("result", state="done" if outcome == "pressed" else outcome,
+                state = {"pressed": "done", "uncertain": "skip"}.get(outcome, outcome)
+                await self.emit("result", state=state,
                                 text=summary, ms=log.elapsed(began), total=log.elapsed(start))
                 if not resume:
                     return
@@ -295,7 +319,7 @@ class Controller:
                 await self.emit("status", state="error", text=reason[:160])
         finally:
             if rev == self.rev:
-                self.reply_started = True
+                self.effect_started = True
                 self.monitor = None
             if planner:
                 await planner.close()
@@ -355,14 +379,27 @@ class Controller:
             following.cancel()
             await asyncio.gather(change, following, return_exceptions=True)
 
+    def include_trigger_frame(self, context, frame):
+        # Retain one source image for the life of this queued reply. A banner
+        # can disappear before the chat opens, outliving the recent-frame ring.
+        source = self.trigger_frame
+        if (context.get("watch_conversation") and source and source.seq < frame.seq
+                and changed(source, frame)):
+            context["watch_trigger_frame"] = source.seq
+            context["past_frames"] = [source]
+
     async def _segment(self, rev, text, previous, planner, evidence):
         step = 1
         native = self.handset or self.continuous
-        message = native and bool(messaging.MESSAGE.search(text))
-        demo = getattr(self.device, "fast_demo", False) and not message and not evidence
-        send_mode = messaging.mode(text) if message else None
+        limit = safety.constraint(text)
+        demo = getattr(self.device, "fast_demo", False) and limit == "automatic" and not evidence
         repairs = 0
         format_errors = 0
+        missed_swipe = None
+        last_swipe = None
+        scroll_start = None
+        scroll_retries = 0
+        retry_format = False
         action_history = [] if evidence else list(self.history)
         feedback = ""
         last_failed = None
@@ -371,10 +408,15 @@ class Controller:
         # Only a confirmed pre-dispatch failure permits a new focus tap and one retry.
         focus_next = None
         consecutive_changes = 0
-        prompted_for_draft = False
         last_read = None
-        targets = getattr(self.device, "action_plan", False)
+        pending_review = None
+        before_action = None
+        reviewed = False
+        targets = plans.supported(self.device)
         target_error = None
+        recipient_retry = False
+        answer_retry = False
+        route = navigation.path(text) if planner and planner.parallel_navigation else ()
         # Replanning during a transition should not consume an action.
         # Bound both the total paid decisions and the number of gestures.
         for attempt in range(1, MAX_DECISIONS + 1):
@@ -382,13 +424,20 @@ class Controller:
             await self.emit("status", state="think", text="正在观察屏幕", step=step)
             observing = monotonic()
             frame = await self.device.stable()
+            review = pending_review is not None and not changed(pending_review, frame)
+            pending_review = None
             # A -> B -> A is a real transition. An identical image with a
             # new sequence number, or a heartbeat alone, is not.
-            if (self.handset and last_read and (last_read is frame or not changed(last_read, frame))
+            if missed_swipe and (swipe_changed(missed_swipe[0], frame, missed_swipe[1])
+                                 or changed(missed_swipe[0], frame)):
+                missed_swipe = None
+                feedback = "A delayed change occurred. Verify the latest screen."
+            if (self.handset and not review and not retry_format and not missed_swipe
+                    and last_read and not invalidated(self.device, last_read)
+                    and (last_read is frame or not changed(last_read, frame))
+                    and not (last_swipe and swipe_changed(last_read, frame, last_swipe))
                     and not any(last_read.seq < f.seq < frame.seq and changed(last_read, f)
                                 for f in self.device.recent)):
-                if prompted_for_draft:
-                    return "skip", "没有找到可直接发送的草稿，未发送"
                 if feedback:
                     if unavailable:
                         raise RuntimeError(next(reversed(unavailable.values())))
@@ -399,10 +448,19 @@ class Controller:
                     if target_error:
                         return "skip", f"{target_error}，画面未变化，已停止本次操作"
                     return "skip", "画面未变化，本次未继续操作，可重新发出指令"
-                if not await self._await_change(last_read):
+                # A trigger is tied to one event. Do not let an idle reply
+                # wake on an unrelated message minutes later.
+                try:
+                    async with asyncio.timeout(1.5 if evidence and self.parallel else None):
+                        updated = await self._await_change(last_read)
+                except TimeoutError:
+                    log.event("watch.expired", frame=last_read.seq)
+                    return "skip", "本次事件画面未更新，继续观察新消息"
+                if not updated:
                     return "skip", "画面未变化，继续处理下一条指令"
                 observing = monotonic()
                 frame = await self.device.stable()
+            retry_format = False
             target_error = None
             edit_epoch = getattr(self.device, "edit_epoch", 0)
             log.event(
@@ -416,23 +474,28 @@ class Controller:
             if unchanged_frame is not None and changed(unchanged_frame, frame):
                 last_failed = unchanged_frame = None
                 feedback = "A delayed screen transition occurred. Verify the visible result."
-            past = next(
-                (
-                    f
-                    for f in reversed(self.device.recent)
-                    if f.seq < frame.seq
-                    and frame.when - f.when < 2.5
-                    and (self.handset or changed(f, frame))
-                ),
-                None,
-            )
             evidence = self.latest_evidence or evidence
-            context = plan_context(text, previous, action_history, feedback, message, evidence,
-                                   targets=targets)
-            # For replies the trigger already identifies the incoming message.
-            # Do not send a second, often half-open chat or keyboard animation
-            # as context for the current recipient, editor or navigation target.
-            context["past_frames"] = [past] if past and not (message and self.parallel) else []
+            context = plan_context(text, previous, action_history, feedback, evidence, targets=targets,
+                                   reference=self.reference)
+            if self.lookup:
+                context["lookup_only"] = self.lookup
+            if 0 < self.actions < len(route):
+                context["navigation_step"] = self.actions
+            context["past_frames"] = (recent_frames(self.device, frame, self.handset)
+                                      if not evidence and limit != "existing" else [])
+            self.include_trigger_frame(context, frame)
+            if (before_action is not None and not evidence and limit == "automatic"
+
+                    and changed(before_action, frame) and (review or not feedback)):
+                # A relative goal (add one, toggle, etc.) needs the state before
+                # the last action even if inference outlasted the recent-frame TTL.
+                context["past_frames"] = [before_action]
+            if review:
+                reviewed = True
+                context["verify_result"] = True
+            elif last_swipe and scroll_start and not evidence and limit == "automatic":
+                context["scroll_start_frame"] = scroll_start.seq
+                context["past_frames"] = [scroll_start]
             if self.on_scene:
                 self.on_scene()
             proposal, self.proposal = self.proposal, None
@@ -445,6 +508,10 @@ class Controller:
                 answer = await planner.decide(frame, context)
                 await self.emit("duplex", **planner.stats)
                 if answer is None:
+                    if last_swipe and swipe_changed(frame, self.device.frame, last_swipe):
+                        _, quiet = await self.device.after_swipe(frame, last_swipe)
+                        if not quiet:
+                            return "skip", "滑动区域仍在变化，无法确认选中项"
                     feedback = "The screen changed. Re-evaluate."
                     consecutive_changes += 1
                     # Repeated animation frames should not consume the
@@ -461,6 +528,10 @@ class Controller:
                 )
                 ms = round(1000 * (monotonic() - t))
             self.guard(rev)
+            if invalidated(self.device, frame):
+                log.event("decision.discard", frame=frame.seq, reason="screen_hidden")
+                feedback = "Screen temporarily unavailable. Recheck the current target before acting."
+                continue
             if self.latest_evidence and self.latest_evidence != evidence:
                 # Results can arrive out of order. A later observation only
                 # supersedes this plan if the captured event postdates its input.
@@ -474,21 +545,27 @@ class Controller:
                     log.event("decision.discard", frame=frame.seq, reason="new_message")
                     continue
             last_read = frame
+            if review:
+                # A review consumes one normal decision. It is never an
+                # opportunity to repeat a click, submit, or start another plan.
+                if self.device.frame is None or not self.device.online:
+                    raise RuntimeError("手机画面已中断")
+                if changed(frame, self.device.frame) or getattr(self.device, "edit_epoch", 0) != edit_epoch:
+                    continue
+                if (not isinstance(line, str) or not line.isprintable()
+                        or not line.startswith(("done ", "ask ", "skip "))):
+                    return "skip", "未能核实操作结果，本次未重复操作"
             if self.parallel and (self.device.editing or self.device.edit_epoch != edit_epoch):
                 feedback = "The user edited the command bar. Inspect the current screen again."
                 continue
             try:
-                if not isinstance(line, str) or not line.isprintable():
+                if not isinstance(line, str) or (not line.startswith("plan ") and not line.isprintable()):
                     raise ValueError("指令必须为单行")
                 unified = context.get("action_plan") and getattr(self.device, "unified", False)
                 if context.get("action_plan") and line.startswith("plan "):
                     cmd, arg = plans.decode(line, frame.image.size, demo=demo) if unified else ("plan", plans.parse(line))
-                    if cmd == "plan":
-                        messaging.authorize_plan(arg, message)
                 elif unified and not (line == "wait" or line.startswith(("ask ", "skip ", "done "))):
                     raise ValueError("请使用单行 plan 数组")
-                elif message and line.startswith("draft "):
-                    cmd, arg = "draft", messaging.Draft.parse(line, frame.image.size, text)
                 elif native and line.startswith("skip "):
                     cmd, arg = "skip", line[5:165]
                 else:
@@ -510,69 +587,103 @@ class Controller:
                 )
                 if context.get("action_plan") and getattr(self.device, "unified", False):
                     feedback = "Invalid action. No step ran. Return one plan JSON array or wait/ask/skip/done."
+                    if isinstance(exc, plans.PlanStructureError):
+                        retry_format = format_errors == 1
+                        feedback += (" Each later action requires a visible scope or relation. "
+                                     "Navigation keys including enter must be standalone. "
+                                     "For search return a single edit with focus first, then inspect the result. "
+                                     "Do not split a submission.")
                 await self.emit("notice", text="动作格式有误，正在重新判断")
                 continue
             format_errors = 0
             current = self.device.frame
             if not self.device.online or current is None:
                 raise RuntimeError("手机画面已中断")
-            if not self.handset and changed(frame, current):
+            # A transient notification can vanish during inference. A point
+            # on it must not turn into a tap on the underlying conversation.
+            watch_point = evidence and (cmd in ("tap", "hold") or (cmd == "plan" and arg[0].point))
+            if last_swipe and swipe_changed(frame, current, last_swipe):
+                log.event("decision.discard", frame=frame.seq, reason="scroll_changed")
+                scroll_retries += 1
+                if scroll_retries > 2:
+                    return "skip", "滑动区域仍在变化，无法确认选中项"
+                _, quiet = await self.device.after_swipe(frame, last_swipe)
+                if not quiet:
+                    return "skip", "滑动区域仍在变化，无法确认选中项"
+                feedback = "The earlier proposal was discarded. Act from the latest settled image."
+                continue
+            if (not self.handset or watch_point) and changed(frame, current):
                 log.event("decision.discard", frame=frame.seq, reason="screen_changed")
                 feedback = "The screen changed. Re-evaluate."
                 await self.emit("notice", text="画面已更新，重新判断")
                 continue
             log.event("decision.use", frame=frame.seq,
                       cmd=cmd, step=step, ms=ms)
-            if context.get("send_visible_draft") and cmd not in ("draft", "skip", "ask"):
-                # No typing or navigation for "发出去". A stale wait must not
-                # occupy the phone indefinitely or postpone the next request.
-                if prompted_for_draft:
-                    return "skip", "没有找到可直接发送的草稿，未发送"
-                prompted_for_draft = True
-                feedback = ("The owner asked to send the existing draft. If visible use "
-                            "draft X Y VISIBLE_TARGET|EXACT_DRAFT now. Otherwise skip.")
-                continue
-            if message and cmd == "enter":
-                if repairs < 1:
-                    repairs += 1
-                    feedback = "Enter is unavailable. Use the draft protocol or a visible navigation control."
-                    continue
-                return "skip", "已拦截可能直接发送消息的回车"
-            if message and cmd == "type" and messaging.SENSITIVE.search(arg):
-                raise messaging.Takeover("涉及登录凭据，请本人处理")
+            if self.lookup:
+                if cmd in ("ask", "done", "skip"):
+                    if self.actions == 0 and not answer_retry:
+                        answer_retry = retry_format = True
+                        feedback = "Locate the search entry first. Never perform the protected action."
+                        continue
+                    if not self.actions:
+                        return "ask", "未能定位安全的搜索入口，请打开相应页面。"
+                    if self.lookup["kind"] == "store":
+                        return "ask", "已停止自动操作，请核对应用后自行下载和安装。"
+                    return "ask", arg
+                words = await self.device.reader.read(frame) if cmd in ("plan", "tap") else ()
+                self.guard(rev)
+                history = action_history[-self.actions:] if self.actions else []
+                cmd, arg = intent.bind_search(self.lookup, cmd, arg, words, history)
+                if (self.device.frame is not frame or self.actions >= 6
+                        or not intent.check_lookup(self.lookup, cmd, arg, words, history)):
+                    log.event("lookup.handoff", cmd=cmd, step=step)
+                    return "ask", "无法核对下一步的应用或搜索入口，已停下，请本人操作。"
+            if native and cmd != "plan":
+                safety.authorize_single(cmd, arg, limit, self.device)
             if focus_next and cmd not in (focus_next, "ask", "skip", "wait", "plan"):
                 return "skip", "未取得输入焦点，本次未写入"
-            if cmd == "draft":
-                if getattr(self.device, "failed_edit", False) and not context.get("send_visible_draft"):
-                    return "skip", "上次写入未确认，未提交旧草稿"
-                self.reply_started = True
-                if not self.device.control:
-                    raise RuntimeError("当前为只读模式，操作手机需要重新授权")
-                if send_mode == "unsent":
-                    return "done", "已保留草稿，未发送"
-                if send_mode == "preview":
-                    self.draft = arg
-                    log.event("message.draft")
-                    return "ask", f"发给「{arg.target}」：{arg.body}。90 秒内说或输入“确认发送”。"
-                if step > MAX_ACTIONS:
-                    raise RuntimeError(DECISION_LIMIT_MESSAGE)
-                summary = await messaging.press_send(self, rev, arg)
-                self.actions += 1
-                return "pressed", summary
+            if missed_swipe:
+                if changed(missed_swipe[0], current):
+                    missed_swipe = None
+                    feedback = "The screen changed after the swipe. Inspect the new frame."
+                    continue
+                if cmd in ("done", "wait") or (cmd == "swipe" and arg == missed_swipe[1]):
+                    return "skip", "滑动后未看到画面变化，无法确认进展"
+                missed_swipe = None
             if cmd in ("done", "ask", "skip"):
+                self.clarification = (cmd == "ask" and not evidence and not self.actions
+                                      and not self.effect_started and limit == "automatic"
+                                      and arg.endswith(("？", "?"))
+                                      and not re.search(r"本人|手动|确认|授权|接管|允许|批准|支付|密码", arg))
                 if cmd == "done" and unavailable:
                     raise RuntimeError(next(reversed(unavailable.values())))
                 if cmd == "done" and last_failed:
                     raise RuntimeError("画面没有变化，无法确认结果")
-                if (message and cmd == "ask" and send_mode == "automatic"
-                        and re.search(r"回复什么|回复哪|回复的内容|如何回复|怎么回|具体内容|确认发送", arg)):
-                    if repairs:
-                        return "skip", "无法形成合适的回复，已跳过"
-                    feedback = "Compose the ordinary reply yourself. Do not ask for wording. Skip if uncertain."
-                    repairs += 1
+                if (cmd == "done" and unified and not review and not evidence and not demo
+                        and limit == "automatic" and step == 1 and not self.effect_started
+                        and answer_only(text, arg, self.actions)):
+                    log.event("decision.answer_only", retry=not answer_retry)
+                    if answer_retry:
+                        return "skip", "未能确认目标页面或操作结果，本次没有执行"
+                    answer_retry = retry_format = True
+                    feedback = ("No action was taken. Recheck the user's intent. Perform a requested "
+                                "operation via a plan. If already satisfied, describe the visible "
+                                "current state. Do not act on a question or override a restriction.")
                     continue
                 return cmd, arg
             if cmd == "wait":
+                if evidence and self.following.is_set() and not self.effect_started:
+                    return "skip", "未确认回复目标，继续处理下一项"
+                if (self.handset and unified and step > 1 and not reviewed and not demo
+                        and not evidence and not self.monitor and not feedback
+
+                        and not self.following.is_set() and attempt < MAX_DECISIONS
+                        and not changed(frame, current)):
+                    # A finished edit can settle on a static screen. Give a
+                    # pending animation time to render before a single review.
+                    after = await self.device.wait_for_change(frame, timeout=.55)
+                    if not changed(frame, after) and not self.following.is_set():
+                        pending_review = after
                 if not self.handset:
                     await asyncio.sleep(0.55)
                 continue
@@ -617,21 +728,45 @@ class Controller:
             # The next observation is measured from dispatch, not model input.
             # A handset plan is still valid if more captures arrived during inference.
             if self.handset:
+                if unified:
+                    before_action = last_read
                 frame = current
-            if message and cmd == "type":
-                self.reply_started = True
+            last_swipe = None
+            if cmd != "swipe":
+                scroll_start = None
+            scroll_retries = 0
+            if cmd == "type":
+                self.effect_started = True
             if cmd == "plan":
+                if self.voice and not evidence and getattr(self.device, "visual_only", False):
+                    speech.check_destination(text, arg)
                 if focus_next and not (arg[0].action == focus_next or focus_next == "type" and arg[0].text):
                     return "skip", "未取得输入焦点，本次未写入"
-                if message and any(step.text for step in arg):
-                    self.reply_started = True
+                if evidence and ("|" in evidence or watch.REPLY.search(text)):
+                    effects = [item for item in arg if item.text or item.submit]
+                    if any(not watch.matches_recipient(evidence, item.target.get("scope"))
+                           for item in effects):
+                        log.event("watch.recipient_mismatch", frame=frame.seq)
+                        if recipient_retry or self.effect_started:
+                            return "skip", "会话与触发消息不一致，未发送"
+                        recipient_retry = retry_format = True
+                        feedback = ("Wrong conversation. Nothing executed. Navigate to the exact "
+                                    "watch_conversation via the chat list, never a member's chat. "
+                                    "Verify the incoming message before replying or skip.")
+                        continue
+                    if getattr(self.device, "visual_only", False):
+                        editor = next((item.focus for item in effects if item.text), None)
+                        for item in effects:
+                            item.target["chat_header"] = True
+                            if editor:
+                                item.target["editor_x"] = editor[0]
+                if any(item.text or item.submit for item in arg):
+                    self.effect_started = True
                 before = self.actions
                 outcome, feedback = await plans.execute(
                     self, rev, arg, edit_epoch, evidence, action_history, step, ms,
-                    source=last_read, spare=step + len(arg) <= MAX_ACTIONS, demo=demo)
+                    request=text, source=last_read, spare=step + len(arg) <= MAX_ACTIONS, demo=demo)
                 if outcome:
-                    if outcome == "pressed" and message:
-                        log.event("message.pressed", confirmed=False)
                     return outcome, feedback
                 if self.actions > before:
                     unavailable.clear()
@@ -647,15 +782,24 @@ class Controller:
                                      "navigation. Do not reuse the failed label or submit by point.")
                     await self.emit("notice", text=f"{target_error}，已取消后续步骤")
                 # Sample once after the sequence, never between its steps.
-                await self.device.stable(frame)
+                if (unified and not demo and not feedback and not evidence
+                        and self.actions > before and hasattr(self.device, "after_plan")
+                       ):
+                    await self.device.after_plan(frame)
+                else:
+                    await self.device.stable(frame)
                 continue
             action = asyncio.create_task(
                 self.device.act(cmd, arg, frame, lambda: self.guard(rev))
             )
             watcher = None
-            if planner and (not message or self.parallel) and not focus_next:
-                predicted = plan_context(text, previous, [*action_history, line], "", message, evidence,
-                                         targets=targets)
+            settle = (self.handset and unified and cmd == "swipe"
+                     )
+            # A frame captured with the finger still down can show the target
+            # only in passing. Keep overlapping inference for ordinary actions.
+            if planner and not focus_next and not settle:
+                predicted = plan_context(text, previous, [*action_history, line], "", evidence,
+                                         targets=targets, reference=self.reference)
                 watcher = asyncio.create_task(
                     planner.observe_action(action, frame, predicted)
                 )
@@ -677,17 +821,38 @@ class Controller:
                 await self.emit("action", cmd=cmd, value=arg, ms=ms, step=step)
                 step += 1
                 observing = monotonic()
-                after = await self.device.stable(frame)
+                if settle:
+                    last_swipe = arg
+                    scroll_start = scroll_start or frame
+
+                    def predict_scroll(scene):
+                        if (self.device.edit_epoch != edit_epoch or self.device.editing
+                                or self.latest_evidence or self.following.is_set()):
+                            return
+                        predicted = plan_context(text, previous, action_history, "",
+                                                 targets=targets, reference=self.reference)
+                        predicted.update(scroll_start_frame=scroll_start.seq, past_frames=[scroll_start])
+                        planner.prefetch(scene, predicted, "settle")
+
+                    anticipate = (planner and not demo and not evidence and limit == "automatic"
+                                  and step <= MAX_ACTIONS and attempt < MAX_DECISIONS)
+                    after, quiet = await self.device.after_swipe(
+                        frame, arg, predict=predict_scroll if anticipate else None,
+                        eager=bool(anticipate and planner.parallel_navigation))
+                    if not quiet:
+                        return "skip", "滑动区域仍在变化，无法确认选中项"
+                else:
+                    after = await self.device.stable(frame)
             except UnsupportedAction as exc:
                 if cmd in ("type", "replace") and exc.code == "disabled":
                     return "skip", f"本次未写入。{exc}"
-                if message and cmd in ("type", "replace") and exc.code == "no_focus":
+                if native and cmd in ("type", "replace") and exc.code == "no_focus":
                     if focus_next:
                         return "skip", f"本次未写入。{exc}"
                     focus_next = "tap"
                     feedback = (
-                        "No text was inserted. Tap the visible message editor once to refocus "
-                        "even if the keyboard is visible. Skip if unsure. Do not tap Send."
+                        "No text was inserted. Tap the intended editor once to refocus "
+                        "even if the keyboard is visible. Skip if unsure. Do not submit."
                     )
                     await self.emit("notice", text="正在重新定位输入框")
                     continue
@@ -710,11 +875,18 @@ class Controller:
                     watcher.cancel()
                     await asyncio.gather(watcher, return_exceptions=True)
             observed = after.seq != frame.seq if self.handset else changed(frame, after)
+            if settle:
+                observed = swipe_changed(frame, after, arg) or changed(frame, after)
+                if not observed:
+                    missed_swipe = frame, arg
             log.event("action.effect", step=step - 1, frame=after.seq,
                       changed=observed, ms=log.elapsed(observing))
             last_failed = None if self.handset or observed else line
             unchanged_frame = frame if last_failed else None
             feedback = "No observed effect. Do not repeat." if last_failed else ""
+            if missed_swipe:
+                feedback = ("Swipe had no visible effect. Do not claim progress or repeat the gesture. "
+                            "Choose a different valid direction if requested, otherwise skip.")
             if focus_next == "type":
                 feedback = (
                     "The refocus tap was dispatched. No text was inserted yet. "

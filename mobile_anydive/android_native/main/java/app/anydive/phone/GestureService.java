@@ -77,7 +77,7 @@ public final class GestureService extends AccessibilityService {
     private static final class EditorConnection {
         // Android 13+ can edit through the active input connection without any
         // AccessibilityNodeInfo, root lookup, findFocus or window enumeration.
-        static String screenEdit(GestureService service, String cmd, String text, String expected) {
+        static String screenEdit(GestureService service, String cmd, String text, String expected, boolean requireEmpty) {
             android.accessibilityservice.InputMethod ime = service.getInputMethod();
             if (ime == null || !ime.getCurrentInputStarted()) return "no_focus";
             android.view.inputmethod.EditorInfo info = ime.getCurrentInputEditorInfo();
@@ -99,6 +99,12 @@ public final class GestureService extends AccessibilityService {
                 if (EditorGuard.writing(cmd)) {
                     if (text.isEmpty() || text.codePointCount(0, text.length()) > 160
                             || text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) return "rejected";
+                    if (requireEmpty) {
+                        android.view.inputmethod.SurroundingText existing =
+                                connection.getSurroundingText(1, 1, 0);
+                        if (existing == null || !EditorGuard.emptyDraft(existing.getText(), existing.getOffset()))
+                            return "draft_present";
+                    }
                     service.lastPackage = info.packageName;
                     return write(connection, cmd, text);
                 }
@@ -162,11 +168,15 @@ public final class GestureService extends AccessibilityService {
             return;
         }
         if (message.has("expected")) {
-            String status = EditorConnection.screenEdit(this, cmd, value, message.getString("expected"));
+            String status = EditorConnection.screenEdit(this, cmd, value, message.getString("expected"), false);
             if (!"ok".equals(status)) {
                 done.accept(status);
                 return;
             }
+        }
+        if (!owner.allowsFrame(message.getLong("frame"))) {
+            done.accept("stale");
+            return;
         }
         boolean ok;
         switch (cmd) {
@@ -184,7 +194,7 @@ public final class GestureService extends AccessibilityService {
             case "type":
             case "replace":
             case "enter":
-                done.accept(EditorConnection.screenEdit(this, cmd, value, null));
+                done.accept(EditorConnection.screenEdit(this, cmd, value, null, message.optBoolean("require_empty")));
                 return;
             case "swipe":
             case "tap":

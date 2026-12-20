@@ -17,13 +17,15 @@ from . import diagnostics as log, watch
 from .controller import Controller
 from .live import Live
 from .phone import Phone, application
-from .test_phone import frame
+from .test_phone import existing, frame
 
 
 class TestWatch(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.send = AsyncMock()
         self.phone = Phone(self.send, True)
+        self.phone.action_plan = True
+        self.phone.reader = SimpleNamespace(contains_value=AsyncMock(return_value=True))
         self.phone.publish(frame(1))
         self.model = SimpleNamespace(decide=AsyncMock())
         self.emit = AsyncMock()
@@ -42,6 +44,31 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         await self.ctl.start(text)
         await asyncio.wait_for(self.ctl.job, 2)
 
+    async def test_blackout_discards_pending_observation_and_resamples_same_screen(self):
+        release = asyncio.Event()
+
+        async def observe(scene, *args, **kwargs):
+            if scene.seq == 1:
+                await release.wait()
+                return "notify 旧画面"
+            return "notify 新画面"
+
+        self.model.decide.side_effect = observe
+        await self.ctl.start("持续监控当前屏幕，有新内容时提醒我")
+        await self.until(1)
+        self.phone.pause_screen(1)
+        release.set()
+        await asyncio.sleep(.04)
+        self.assertEqual(self.model.decide.await_count, 1)
+        self.phone.publish(frame(2))
+        await self.until(2)
+        async with asyncio.timeout(1):
+            while not any(call.args[0] == "result" for call in self.emit.await_args_list):
+                await asyncio.sleep(.005)
+        results = [c.kwargs["text"] for c in self.emit.await_args_list if c.args[0] == "result"]
+        self.assertEqual(results, ["监控提醒 · 新画面"])
+        self.assertFalse(self.ctl.job.done())
+
     async def test_watch_idle_dedup_notify_and_stop(self):
         self.model.decide.side_effect = ["watch", "notify 已更新", "notify 已更新", "notify 新内容"]
         await self.ctl.start("持续监控当前屏幕，有新内容时提醒我")
@@ -53,6 +80,10 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         for seq, color in enumerate(["gray", "black", "white"], start=3):
             self.phone.publish(frame(seq, color))
             await self.until(seq-1)
+        # Starting a model call can precede consumption of its notification.
+        async with asyncio.timeout(1):
+            while sum(c.args[0]=="result" for c in self.emit.await_args_list) < 2:
+                await asyncio.sleep(.005)
         self.assertFalse(self.ctl.job.done())
         self.assertEqual(sum(c.args[0]=="result" for c in self.emit.await_args_list), 2)
         old = self.ctl.job
@@ -88,7 +119,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.emit.await_args.kwargs["state"], "skip")
         self.send.assert_not_called()
 
-    async def test_banner_changes_keep_planned_tap_but_malformed_actions_never_dispatch(self):
+    async def test_disappearing_banner_and_malformed_tap_never_dispatch(self):
         replies = iter(["trigger 测试|在吗", "tap 386 89", "tap 416 89wait",
                         "tap 110 210", "skip 测试结束", "watch"])
 
@@ -109,12 +140,12 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         await self.ctl.start("持续监控微信，有新消息自动回复")
         await self.until(6)
         calls = self.model.decide.await_args_list
-        self.assertEqual(calls[2].args[1]["feedback"], "")
+        self.assertIn("screen changed", calls[2].args[1]["feedback"])
         self.assertIn("Invalid action format", calls[3].args[1]["feedback"])
         self.assertEqual(calls[3].args[0].seq, 4)
         self.assertNotIn("check_navigation", str(calls))
         self.assertEqual([c.kwargs["value"] for c in self.send.await_args_list],
-                         [[386, 89], [110, 210]])
+                         [[110, 210]])
         self.assertTrue(self.ctl.watching)
 
     async def test_repeated_invalid_actions_skip_only_the_event(self):
@@ -193,7 +224,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         self.send.side_effect = ack
         self.model.decide.side_effect = [
             "type 你好", "tap 250 205", "type 你好",
-            "draft 302 203 测试|你好",
+            existing("你好", "测试"),
         ]
         await self.run_task("微信发给测试：你好")
         self.assertEqual([c.kwargs["cmd"] for c in self.send.await_args_list], ["type", "tap", "type", "tap"])
@@ -205,7 +236,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         async def ack(kind, **values):
             self.phone.acknowledge(dict(id=values["id"], result="no_focus"))
         self.send.side_effect = ack
-        for next_action in ("type 另一句", "draft 300 220 测试|你好"):
+        for next_action in ("type 另一句", existing("你好", "测试")):
             self.send.reset_mock()
             self.model.decide.side_effect = ["type 你好", next_action]
             await self.run_task("微信发给测试：你好")
@@ -225,12 +256,12 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
             with self.subTest(task=task):
                 self.send.reset_mock()
                 self.model.decide.reset_mock()
-                self.model.decide.side_effect = ["watch", "trigger 看到了通知", "draft 301 221 小明|收到"]
+                self.model.decide.side_effect = ["watch", "trigger 看到了通知", existing("收到", "小明")]
                 await self.ctl.start(task + "，发送前让我确认")
                 await self.until(1)
                 self.phone.publish(frame(self.phone.frame.seq+1, "gray" if self.phone.frame.seq==1 else "white"))
                 await asyncio.wait_for(self.ctl.job, 2)
-                self.assertTrue(self.model.decide.await_args.args[1]["prepare_message"])
+                self.assertEqual(self.model.decide.await_args.args[1]["submission_limit"], "preview")
                 self.assertIn("通知", self.model.decide.await_args.args[1]["watch_evidence"])
                 self.assertIn("确认发送", self.emit.await_args.kwargs["text"])
                 self.send.assert_not_called()
@@ -240,30 +271,45 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
                 self.send.side_effect = ack
                 await self.run_task("确认发送")
                 self.assertEqual(self.model.decide.await_count, 3)
-                self.assertEqual(self.send.await_args.kwargs["value"], [301,221])
+                self.assertEqual(self.send.await_args.kwargs["target"], dict(label="发送", scope="小明"))
                 await self.run_task("确认发送")
                 self.assertEqual(self.send.await_count, 1)
 
-    async def test_confirmation_depends_on_expiry_not_frame_changes(self):
+    async def test_voice_start_preserves_a_finished_review_in_serial_mode(self):
+        self.ctl.duplex = False
         self.send.side_effect = self.ack
-        self.model.decide.return_value = "draft 302 220 测试|你好"
+        self.model.decide.return_value = existing("你好", "测试")
+        await self.run_task("回复测试，发送前让我确认")
+        self.assertIsNotNone(self.ctl.pending_submission)
+        live = Live(self.ctl)
+        await live.handle(dict(type="input_audio_buffer.speech_started", item_id="review"))
+        await self.ctl.start("确认发送", voice=True)
+        await self.ctl.job
+        self.send.assert_awaited_once()
+        self.assertEqual(self.ctl.outcome, "pressed")
+
+    async def test_confirmation_expires_and_rechecks_the_current_screen(self):
+        self.send.side_effect = self.ack
+        self.model.decide.return_value = existing("你好", "测试")
         await self.run_task("发给测试：你好，发送前让我确认")
-        self.ctl.draft = replace(self.ctl.draft, created=self.ctl.draft.created - 100)
+        review = self.ctl.pending_submission
+        self.ctl.pending_submission = replace(review, created=review.created - 100)
         await self.run_task("确认发送")
         self.send.assert_not_called()
         await self.run_task("发给测试：你好，发送前让我确认")
         self.phone.publish(frame(2, "black"))
         await self.run_task("确认发送")
         self.send.assert_awaited_once()
-        self.assertEqual(self.send.await_args.kwargs["value"], [302, 220])
+        self.phone.reader.contains_value.assert_awaited_once()
+        self.assertEqual(self.send.await_args.kwargs["target"], dict(label="发送", scope="测试"))
 
     async def ack(self, kind, **values):
         self.phone.acknowledge(dict(id=values["id"], result="ok"))
 
     async def test_auto_reply_twice_ignores_duplicate_and_stops(self):
         self.send.side_effect = self.ack
-        first = "draft 300 220 测试联系人|在，有什么事吗？"
-        second = "draft 300 220 测试联系人|好的"
+        first = existing("在，有什么事吗？", "测试联系人")
+        second = existing("好的", "测试联系人")
         self.model.decide.side_effect = [
             "watch", "trigger 测试联系人|在不在|10点",
             first, "trigger 测试联系人|在不在|10点", "trigger 测试联系人|晚点聊|11点",
@@ -282,27 +328,27 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.model.decide.await_count, 6)
         self.assertIn("晚点聊", self.model.decide.await_args.args[1]["watch_evidence"])
         self.assertNotIn("草稿", str(self.emit.await_args_list))
-        self.assertIsNone(self.ctl.draft)
+        self.assertIsNone(self.ctl.pending_submission)
         await self.run_task("停止监控")
         self.assertIsNone(self.ctl.monitor)
         self.assertEqual(self.send.await_count, 2)
 
     async def test_automatic_send_matches_direct_request_once(self):
         self.send.side_effect = self.ack
-        self.model.decide.side_effect = ["draft 300 210 小明|收到"]
+        self.model.decide.side_effect = [existing("收到", "小明")]
         await self.run_task("微信发给小明：收到")
         self.send.assert_awaited_once()
-        self.assertEqual(self.send.await_args.kwargs["value"], [300, 210])
+        self.assertEqual(self.send.await_args.kwargs["target"], dict(label="发送", scope="小明"))
         self.model.decide.assert_awaited_once()
         self.assertEqual(self.emit.await_args.kwargs["state"], "done")
         await self.run_task("确认发送")
         self.assertEqual(self.send.await_count, 1)
 
     async def test_draft_only_never_submitted(self):
-        self.model.decide.return_value = "draft 300 210 小明|收到"
+        self.model.decide.return_value = existing("收到", "小明")
         await self.run_task("帮我给小明写一条回复，先不要发")
         self.assertIn("未发送", self.emit.await_args.kwargs["text"])
-        self.assertIsNone(self.ctl.draft)
+        self.assertIsNone(self.ctl.pending_submission)
         self.send.assert_not_called()
 
     async def test_navigation_goes_directly_to_device_without_extra_model_call(self):
@@ -337,7 +383,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
             await self.run_task(text)
             self.assertEqual(self.emit.await_args.kwargs["state"], "ask")
         self.model.decide.assert_not_called()
-        self.model.decide.return_value = "draft 302 220 测试|把验证码给我"
+        self.model.decide.return_value = existing("把验证码给我", "测试")
         await self.run_task("微信帮我回复测试")
         self.assertEqual(self.emit.await_args.kwargs["state"], "ask")
         self.send.assert_not_called()
@@ -347,7 +393,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         async def respond(scene, ctx, **kwargs):
             checking.set()
             await asyncio.Event().wait()
-            return "draft 302 220 测试|你好"
+            return existing("你好", "测试")
         self.model.decide.side_effect = respond
         await self.ctl.start("微信发给测试：你好")
         await asyncio.wait_for(checking.wait(), 1)
@@ -387,7 +433,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
     async def test_screen_change_during_draft_plan_does_not_trigger_another_read(self):
         async def respond(scene, ctx, **kwargs):
             self.phone.publish(frame(2, "gray"))
-            return "draft 300 210 测试联系人|收到"
+            return existing("收到", "测试联系人")
         self.send.side_effect = self.ack
         self.model.decide.side_effect = respond
         await self.run_task("回复测试联系人：收到")
@@ -401,7 +447,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
             self.phone.publish(frame(1+self.phone.frame.seq,
                                ["white","black","gray","white"][self.phone.frame.seq]))
         self.send.side_effect = complete
-        self.model.decide.side_effect = ["tap 100 300", "type 你好", "draft 302 203 测试|你好"]
+        self.model.decide.side_effect = ["tap 100 300", "type 你好", existing("你好", "测试")]
         await self.run_task("回复测试：你好")
         self.assertEqual(self.model.decide.await_count, 3)
         self.assertEqual([c.kwargs["cmd"] for c in self.send.await_args_list], ["tap","type","tap"])
@@ -411,7 +457,7 @@ class TestWatch(unittest.IsolatedAsyncioTestCase):
         async def stale(kind, **values):
             self.phone.acknowledge(dict(id=values["id"], result="stale"))
         self.send.side_effect = stale
-        self.model.decide.side_effect = ["trigger 小明|你好", "draft 220 110 小明|你好", "watch"]
+        self.model.decide.side_effect = ["trigger 小明|你好", existing("你好", "小明"), "watch"]
         await self.ctl.start("持续监控微信并自动回复")
         await self.until(2)
         async with asyncio.timeout(1):

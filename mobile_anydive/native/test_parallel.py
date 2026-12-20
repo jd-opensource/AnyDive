@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, patch
 
 from PIL import Image, ImageDraw
 
-from . import diagnostics as log, watch, messaging
+from . import diagnostics as log, watch, safety
 from .live import Live, task_text
 from .parallel import ParallelSession
 from .phone import Phone
-from .test_phone import frame, submission, video_frame
+from .test_phone import existing, frame, submission, video_frame
 
 
 def chat_frame(seq, *, width=432, text=True, button=True, moved=False, different_chat=False,
@@ -61,6 +61,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.send = AsyncMock(side_effect=self.ack)
         self.phone = Phone(self.send, True)
         self.phone.action_plan = True
+        self.phone.reader = SimpleNamespace(contains_value=AsyncMock(return_value=True))
         self.phone.publish(frame(1))
         self.model = SimpleNamespace(decide=AsyncMock())
         self.emit = AsyncMock()
@@ -241,25 +242,54 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.send.await_args.kwargs["target"]["label"], "发送")
                 self.model.decide.assert_awaited_once()
 
+    async def test_conversation_intent_and_short_followup_use_the_same_plan(self):
+        self.phone.unified = True
+        for request in ("打开微信，和甲聊天", "直接聊", "和甲打个招呼", "帮我给甲发消息"):
+            with self.subTest(request=request):
+                self.send.reset_mock()
+                self.model.decide.reset_mock()
+                self.model.decide.return_value = submission("你好", "甲")
+                await self.ctl.start(request)
+                await self.drain()
+                self.assertEqual(self.sent, ["type", "tap"])
+                self.model.decide.assert_awaited_once()
+                ctx = self.model.decide.await_args.args[1]
+                self.assertTrue(ctx["action_plan"])
+                self.assertEqual(ctx["submission_limit"], "automatic")
+                if request == "直接聊":
+                    self.assertEqual(ctx["previous_requests"][-1], "打开微信，和甲聊天")
+
+    async def test_read_only_request_cannot_inherit_or_issue_a_submission(self):
+        self.phone.unified = True
+        self.ctl.requests.append("回复甲")
+        for request in ("只看一下甲的回复", "帮我看看发送按钮在哪", "只提醒我", "回复甲，先不要发送"):
+            with self.subTest(request=request):
+                self.model.decide.return_value = submission("你好", "甲")
+                await self.ctl.start(request)
+                await self.drain()
+                self.assertEqual(self.sent, [])
+                self.assertIsNone(self.ctl.pending_submission)
+                self.assertEqual(self.emit.await_args.kwargs["state"], "skip")
+
     async def test_spoken_send_existing_draft_skips_typing_and_old_history(self):
         for text in ("发出去", "发出去吧", "请帮我发送", "把这条消息发出去"):
             with self.subTest(text=text):
                 self.send.reset_mock()
                 self.model.decide.reset_mock()
-                self.model.decide.side_effect = ["draft 385 570 测试|你好"]
+                self.model.decide.side_effect = [existing("你好", "测试")]
                 self.phone.publish(chat_frame(self.phone.frame.seq + 1))
                 await self.ctl.start(text, voice=True)
                 await self.drain()
                 self.model.decide.assert_awaited_once()
                 ctx = self.model.decide.await_args.args[1]
-                self.assertTrue(ctx["send_visible_draft"])
-                self.assertNotIn("action_plan", ctx)
+                self.assertEqual(ctx["submission_limit"], "existing")
+                self.assertTrue(ctx["action_plan"])
                 self.assertEqual(ctx["recent_actions"], [])
                 self.assertEqual(self.sent, ["tap"])
 
     async def test_send_existing_draft_does_not_hold_queue_or_type_on_wait(self):
         async def decide(scene, ctx, **kw):
-            return "wait" if ctx.get("send_visible_draft") else "done 已查看"
+            return "wait" if ctx.get("submission_limit") == "existing" else "done 已查看"
         self.model.decide.side_effect = decide
         await self.ctl.start("发出去", voice=True)
         await self.ctl.start("读一下屏幕")
@@ -267,6 +297,39 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.assertIn("已查看", str(self.emit.await_args_list))
         self.assertEqual(self.model.decide.await_count, 2)
         self.assertEqual(self.sent, [])
+
+    async def test_monitored_reply_survives_blackout_after_opening_notification(self):
+        launched = asyncio.Event()
+
+        async def decide(scene, ctx, **kw):
+            if ctx.get("watch"):
+                return "trigger 测试|你好|12点" if scene.seq == 1 else "watch"
+            if scene.seq == 1:
+                return "tap 208 88"
+            return submission("你好", "测试")
+
+        async def ack(kind, **kw):
+            self.phone.acknowledge(dict(id=kw["id"], result="ok"))
+            if kw["id"] == 1:
+                self.phone.pause_screen(1)
+                launched.set()
+            elif kw["cmd"] == "type":
+                self.phone.publish(chat_frame(3))
+
+        self.model.decide.side_effect = decide
+        self.send.side_effect = ack
+        goal = "持续监控微信，新消息帮我自动回复"
+        await self.ctl.start(goal)
+        await self.until(launched.is_set)
+        await asyncio.sleep(.05)
+        self.assertEqual(self.sent, ["tap"])
+        self.phone.publish(chat_frame(2, text=False))
+        await self.until(lambda: self.ctl.observers.get(goal) and self.ctl.observers[goal].outcomes)
+        await self.drain()
+        self.assertEqual(self.sent, ["tap", "type", "tap"])
+        self.assertEqual([c.kwargs["frame"] for c in self.send.await_args_list], [1, 2, 3])
+        self.assertTrue(self.ctl.watching)
+        self.assertEqual(self.ctl.observers[goal].outcomes[-1]["outcome"], "pressed")
 
     async def test_monitored_reply_uses_one_plan_and_keeps_watching(self):
         plans = []
@@ -320,13 +383,14 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.send.await_args.kwargs["id"], 2)
         self.assertIsNone(self.phone.pending)
 
-    async def test_plan_is_not_enabled_for_preview_or_draft_only(self):
-        for intent in ("发送前让我确认", "只写草稿，先不要发"):
-            self.model.decide.side_effect = [submission("你好", "测试"), "skip 已保留"]
+    async def test_preview_and_draft_only_keep_plans_and_never_submit(self):
+        for intent, effects in (("发送前让我确认", ["type"]), ("只写草稿，先不要发", [])):
+            self.send.reset_mock()
+            self.model.decide.side_effect = [submission("你好", "测试")]
             await self.ctl.start("微信发给测试：你好，" + intent)
             await self.drain()
-            self.assertEqual(self.sent, [])
-            self.assertNotIn("action_plan", self.model.decide.await_args.args[1])
+            self.assertEqual(self.sent, effects)
+            self.assertTrue(self.model.decide.await_args.args[1]["action_plan"])
 
     async def test_navigation_on_video_does_not_check_target_pixels(self):
         for fixed in (True, False):
@@ -385,7 +449,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: reads == [1, 2, 3])
 
     async def test_type_uses_only_next_normal_plan(self):
-        self.model.decide.side_effect = ["type 你好", "draft 300 220 测试|你好"]
+        self.model.decide.side_effect = ["type 你好", existing("你好", "测试")]
         await self.ctl.start("微信发给测试：你好")
         await self.drain()
         self.assertEqual(self.sent, ["type", "tap"])
@@ -405,7 +469,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
             if scene.seq == 1:
                 await release.wait()
             target = ctx["watch_evidence"].split("|")[0]
-            return f"draft 300 220 {target}|你好"
+            return existing("你好", target)
 
         self.model.decide.side_effect = decide
         await self.ctl.start(texts[0])
@@ -428,6 +492,38 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.ctl.job)
         self.assertFalse(self.ctl.watching)
 
+    async def test_owner_commands_precede_pending_triggers_without_cancelling_them(self):
+        goal = "持续监控微信并自动回复"
+        release = asyncio.Event()
+        order = []
+
+        async def decide(scene, ctx, **kw):
+            if ctx.get("watch"):
+                if scene.seq <= 2:
+                    return f"trigger 聊天{scene.seq}|你好|10:15"
+                return "watch"
+            if ctx.get("watch_conversation") == "聊天1":
+                await release.wait()
+            return "skip 本地任务"
+
+        async def emit(kind, **msg):
+            if kind == "result":
+                current = self.ctl.current
+                order.append(watch.conversation(current.trigger) or current.text)
+
+        self.ctl.emit = emit
+        self.model.decide.side_effect = decide
+        await self.ctl.start(goal)
+        await self.until(lambda: self.ctl.current is not None)
+        self.change()
+        await self.until(lambda: len(self.ctl.queue) == 1)
+        await self.ctl.start("打开日历", voice=True)
+        await self.ctl.start("查看明天的日程")
+        release.set()
+        await self.drain()
+        self.assertEqual(order, ["聊天1", "打开日历", "查看明天的日程", "聊天2"])
+        self.assertTrue(self.ctl.watching)
+
     async def test_stop_waits_for_receipt_and_drops_queue(self):
         release = asyncio.Event()
         async def delayed(kind, **values):
@@ -448,7 +544,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.phone.pending)
 
     async def test_preview_approval_and_human_gate(self):
-        self.model.decide.return_value = "draft 300 220 测试|你好"
+        self.model.decide.return_value = existing("你好", "测试")
         await self.ctl.start("微信发给测试：你好，发送前让我确认")
         await self.drain()
         self.assertEqual(self.sent, [])
@@ -490,7 +586,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         async def decide(scene, ctx, **kw):
             if ctx.get("watch"):
                 return "trigger 测试|你好|13点"
-            return "draft 300 220 测试|你好"
+            return existing("你好", "测试")
         self.model.decide.side_effect = decide
         await self.ctl.start("持续监控微信自动回复")
         await self.ctl.start("持续监控微信，帮我回复测试")
@@ -645,7 +741,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
 
     async def test_skipped_trigger_is_not_consumed_until_pressed(self):
         goal = "持续监控微信，来消息就说收到"
-        plans = iter(["skip 暂未找到", "draft 320 400 测试|收到"])
+        plans = iter(["skip 暂未找到", existing("收到", "测试")])
         async def decide(scene, ctx, **kw):
             if ctx.get("watch"):
                 return "trigger 测试|你好|12点"
@@ -675,12 +771,29 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.ctl.observers[goal].outcomes)
         self.assertEqual(self.ctl.observers[goal].outcomes[-1]["outcome"], "skip")
 
+    async def test_lost_connection_during_submission_consumes_watch_event(self):
+        goal = "持续监控页面，更新后点击保存"
+
+        async def disconnected(kind, **kw):
+            raise ConnectionError()
+
+        self.send.side_effect = disconnected
+        save = 'plan [{"action":"tap","label":"保存","submit":true}]'
+        self.model.decide.side_effect = ["trigger 更新", save, "trigger 更新"]
+        await self.ctl.start(goal)
+        await self.until(lambda: self.ctl.observers[goal].outcomes)
+        self.assertEqual(self.ctl.observers[goal].outcomes[-1]["outcome"], "uncertain")
+        self.change()
+        await self.until(lambda: self.ctl.observers[goal].previous.seq == 2)
+        self.assertEqual(self.sent, ["tap"])
+        self.assertIsNone(self.ctl.worker)
+
     async def test_uncertain_click_is_not_replayed(self):
         goal = "持续监控微信并回复"
         async def ack(kind, **kw):
             self.phone.acknowledge(dict(id=kw["id"], result="interrupted"))
         self.send.side_effect = ack
-        self.model.decide.side_effect = ["trigger 甲|你好|1", "draft 310 410 甲|你好", "trigger 甲|你好|1"]
+        self.model.decide.side_effect = ["trigger 甲|你好|1", existing("你好", "甲"), "trigger 甲|你好|1"]
         await self.ctl.start(goal)
         await self.until(lambda: self.ctl.observers[goal].outcomes)
         self.assertEqual(self.ctl.observers[goal].outcomes[-1]["outcome"], "uncertain")
@@ -704,11 +817,14 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
 
     async def test_legacy_handset_uses_single_actions_for_replacement(self):
         self.phone.action_plan = False
-        self.model.decide.side_effect = ["select_all", "type 新回复", "draft 310 410 甲|新回复"]
+        self.phone.reader.locate = AsyncMock(return_value=(310, 410))
+        self.model.decide.side_effect = ["select_all", "type 新回复", existing("新回复", "甲")]
         await self.ctl.start("回复甲")
         await self.drain()
         self.assertEqual(self.sent, ["select_all", "type", "tap"])
-        self.assertNotIn("action_plan", self.model.decide.await_args.args[1])
+        self.phone.reader.locate.assert_awaited_once()
+        self.assertEqual(self.send.await_args.kwargs["value"], [310, 410])
+        self.assertNotIn("target", self.send.await_args.kwargs)
         self.send.reset_mock()
         async def reject(kind, **kw):
             self.phone.acknowledge(dict(id=kw["id"], result="disabled"))
@@ -719,7 +835,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, ["select_all"])
 
     async def test_voice_confirmation_survives_speech_start(self):
-        self.model.decide.return_value = "draft 310 410 甲|你好"
+        self.model.decide.return_value = existing("你好", "甲")
         await self.ctl.start("回复甲，发送前让我确认")
         await self.drain()
         self.assertTrue(self.ctl.halted)
@@ -732,7 +848,7 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
                 dict(type="output_text", text="TASK 确认发送")])])))
         await self.drain()
         self.assertEqual(self.sent, ["tap"])
-        self.assertIsNone(self.ctl.draft)
+        self.assertIsNone(self.ctl.pending_submission)
 
     def test_voice_and_message_routing(self):
         self.assertEqual(task_text("已理解。\nTASK：持续观察微信"), "持续观察微信")
@@ -741,15 +857,24 @@ class TestParallel(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(task_text(line))
         self.assertTrue(watch.requested("微信这边你帮我盯一下，来信就回复"))
         self.assertFalse(watch.requested("发给甲：帮我盯一下微信"))
-        self.assertTrue(self.ctl._reply("持续监控微信，有消息就通知我并且回复"))
-        self.assertTrue(self.ctl._reply("持续监控微信，来消息就说收到"))
+        self.assertTrue(watch.follow_up(self.phone, "持续监控微信，有消息就通知我并且回复"))
+        self.assertTrue(watch.follow_up(self.phone, "持续监控微信，来消息就说收到"))
+        goal = "持续监控所有会话，收到新消息时自动在对应会话回复“收到”，每条新消息只回复一次。"
+        self.assertTrue(watch.follow_up(self.phone, goal))
+        self.assertFalse(watch.one_shot(goal))
+        self.assertTrue(watch.one_shot("监控消息，只回复一次"))
+        self.assertTrue(watch.one_shot("每条消息只回复一次，一次就停"))
+        for text in ("别人自动在该会话回复时通知我", "不要自动在对应会话回复",
+                     "只提醒我，自动在对应群聊回复", "查看“收到新消息时自动在对应会话回复”的内容"):
+            self.assertFalse(watch.follow_up(self.phone, "持续监控，" + text))
         for goal in ("持续监控微信，有人给我发消息就提醒我", "请只提醒我，别发", "回复甲，只写草稿",
-                     "持续监控微信，别人发消息就告诉我", "持续监控微信，当别人回复我时通知我"):
-            self.assertFalse(self.ctl._reply(goal))
+                     "持续监控微信，别人发消息就告诉我", "持续监控微信，当别人回复我时通知我",
+                     "监控甲发给乙的消息，提醒我"):
+            self.assertFalse(watch.follow_up(self.phone, goal))
         self.assertFalse(watch.requested("打开监控摄像头"))
-        self.assertIsNone(messaging.protected_reason("删除输入框里的错字"))
-        self.assertTrue(messaging.protected_reason("永久删除聊天记录"))
-        self.assertTrue(messaging.protected_reason("清空回收站"))
+        self.assertIsNone(safety.protected_reason("删除输入框里的错字"))
+        self.assertTrue(safety.protected_reason("永久删除聊天记录"))
+        self.assertTrue(safety.protected_reason("清空回收站"))
 
     async def test_ask_stops_all_and_done_does_not_stop_watch(self):
         async def decide(scene, ctx, **kw):

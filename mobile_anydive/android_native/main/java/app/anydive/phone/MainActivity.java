@@ -105,7 +105,7 @@ public final class MainActivity extends Activity {
         findViewById(R.id.stopSharing)
                 .setOnClickListener(
                         v -> {
-                            if (SessionService.running != null) SessionService.running.end("已停止共享");
+                            if (SessionService.running != null) SessionService.running.stopSharing();
                             control.setChecked(false);
                             refresh();
                         });

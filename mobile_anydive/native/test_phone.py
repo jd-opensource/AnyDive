@@ -9,7 +9,7 @@ import ssl
 import struct
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
@@ -34,6 +34,12 @@ def submission(body="你好", scope="测试", cmd="type"):
     ], ensure_ascii=False)
 
 
+def existing(body="你好", scope="测试", label="发送"):
+    return "plan " + json.dumps([
+        dict(action="tap", scope=scope, label=label, submit=True, expected=body)
+    ], ensure_ascii=False)
+
+
 def video_frame(seq, button=True):
     # A changing video above a fixed control strip on the Fold 4 inner screen.
     image = Image.new("RGB", (864, 966), "white")
@@ -46,6 +52,31 @@ def video_frame(seq, button=True):
 
 
 class TestPhone(unittest.IsolatedAsyncioTestCase):
+    async def test_blackout_needs_fresh_frame_even_if_pixels_match(self):
+        send = AsyncMock()
+        phone = Phone(send, True)
+        phone.publish(frame(1))
+        original = phone.frame
+        with self.assertRaises(ValueError):
+            phone.pause_screen(2)
+        phone.pause_screen(1)
+        waiter = asyncio.create_task(phone.wait_for_change(original, timeout=.01))
+        phone.heartbeat(1)
+        await asyncio.sleep(.03)
+        self.assertFalse(waiter.done())
+        self.assertFalse(await phone.act("tap", [20, 90], original, lambda: None))
+        phone.publish(frame(2))
+        self.assertEqual((await asyncio.wait_for(waiter, .2)).seq, 2)
+        self.assertEqual([f.seq for f in phone.recent], [2])
+        self.assertFalse(await phone.act("type", "旧计划", original, lambda: None))
+        send.assert_not_awaited()
+        phone.pause_screen(2)
+        pending = asyncio.create_task(phone.stable())
+        await asyncio.sleep(0)
+        phone.disconnect()
+        with self.assertRaisesRegex(RuntimeError, "画面已中断"):
+            await asyncio.wait_for(pending, .2)
+
     async def test_sample_immediately_and_wake_on_first_change(self):
         p = Phone(AsyncMock(), True)
         p.publish(frame(1))
@@ -302,11 +333,16 @@ class TestPhoneSocket(unittest.IsolatedAsyncioTestCase):
         await ws.close()
 
     async def test_control_rejects_nonvisual_client(self):
-        ws = await self.client.ws_connect("/phone", headers=self.headers)
-        await ws.receive_json()
-        await ws.send_json(dict(kind="start", control=True, continuous=True, visual_only=False))
-        await ws.receive()
-        self.assertEqual(ws.close_code, 1008)
+        start = dict(kind="start", control=True, continuous=True, visual_only=True,
+                     planner_version=2, action_plan=True)
+        for invalid in (dict(visual_only=False), dict(action_plan=False),
+                        dict(planner_version=1), dict(legacy_controls=True)):
+            with self.subTest(invalid=invalid):
+                ws = await self.client.ws_connect("/phone", headers=self.headers)
+                await ws.receive_json()
+                await ws.send_json({**start, **invalid})
+                await ws.receive()
+                self.assertEqual(ws.close_code, 1008)
         self.model.decide.assert_not_called()
 
     async def test_action_receipt_then_observe(self):
@@ -364,6 +400,22 @@ class TestPhoneSocket(unittest.IsolatedAsyncioTestCase):
         for name in ("decision.return", "action.ack", "task.result"):
             self.assertGreaterEqual(by_name[name]["ms"], 0)
             self.assertEqual(by_name[name]["task"], by_name["task.start"]["task"])
+
+    async def test_explicit_stop_has_a_bounded_reason_and_normal_close(self):
+        for source in ("user", "untrusted details"):
+            self.model.decide.return_value = "done 完成"
+            with redirect_stdout(io.StringIO()) as log:
+                ws = await self.start()
+                await self.until(ws, "result")
+                await ws.send_json(dict(kind="stop", source=source))
+                await asyncio.wait_for(ws.receive(), 2)
+                await ws.close()
+                await asyncio.sleep(.02)
+            events = [json.loads(line) for line in log.getvalue().splitlines()]
+            stops = [e["source"] for e in events if e["event"] == "session.stop"]
+            self.assertEqual(stops, ["user" if source == "user" else "client"])
+            self.assertNotIn("untrusted details", log.getvalue())
+            self.assertEqual(ws.close_code, 1000)
 
     async def test_focus_diagnostics_survive_socket_and_legacy_receipt(self):
         for labels in ({}, {"focus": "missing", "input_path": "ime_inactive"},
@@ -503,6 +555,69 @@ class TestPhoneSocket(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.until(ws,"result"))["text"], expected)
         await ws.close()
 
+    async def test_screen_recovery_and_user_editing_are_independent(self):
+        ws = await self.client.ws_connect("/phone", headers=self.headers)
+        self.assertTrue((await ws.receive_json())["screen_pause"])
+        await ws.send_json(dict(kind="start", continuous=True, control=True, visual_only=True, planner_version=2, action_plan=True, duplex=True))
+        await ws.send_bytes(frame(1))
+        await self.until(ws, "ready")
+        self.model.decide.side_effect = lambda f, c, **kw: "done 已观察" + str(f.seq)
+        for seq, resume_screen_first in [(1, True), (2, False)]:
+            await ws.send_json(dict(kind="screen_hidden", frame=seq))
+            await ws.send_json(dict(kind="editing", active=True))
+            await ws.send_json(dict(kind="text", text=f"查看第{seq}页"))
+            resume = ws.send_bytes(frame(seq + 1))
+            edited = ws.send_json(dict(kind="editing", active=False))
+            first, second = (resume, edited) if resume_screen_first else (edited, resume)
+            await first
+            await asyncio.sleep(.05)
+            self.assertEqual(self.model.decide.await_count, seq - 1)
+            await second
+            self.assertEqual((await self.until(ws, "result"))["text"], f"已观察{seq + 1}")
+        await ws.close()
+
+    async def test_hidden_timeout_has_distinct_stop_reason(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            ws = await self.client.ws_connect("/phone", headers=self.headers)
+            await ws.receive_json()
+            await ws.send_json(dict(kind="start", continuous=True))
+            await ws.send_bytes(frame(1))
+            await self.until(ws, "ready")
+            await ws.send_json(dict(kind="screen_hidden", frame=1))
+            await ws.send_json(dict(kind="stop", source="screen_timeout"))
+            await ws.receive(timeout=2)
+            await ws.close()
+        events = [json.loads(line) for line in output.getvalue().splitlines() if line.startswith("{")]
+        self.assertEqual([e["source"] for e in events if e["event"] == "session.stop"], ["screen_timeout"])
+        self.assertTrue(any(e["event"] == "screen.ended_hidden" for e in events))
+        self.model.decide.assert_not_called()
+
+    async def test_old_inflight_click_discarded_after_blackout(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def decide(scene, context, **kw):
+            if scene.seq == 1:
+                started.set()
+                await release.wait()
+                return 'plan [{"action":"tap","point":[100,204]}]'
+            return 'plan [{"action":"tap","point":[120,226]}]'
+
+        self.model.decide.side_effect = decide
+        ws = await self.start(continuous=True)
+        await asyncio.wait_for(started.wait(), 2)
+        await ws.send_json(dict(kind="screen_hidden", frame=1))
+        await ws.send_bytes(frame(2))
+        # The ordered WebSocket reader answers a bad command before the old result returns.
+        await ws.send_json(dict(kind="text", text=""))
+        self.assertEqual((await self.until(ws, "unused"))["state"], "error")
+        release.set()
+        cmd = await self.until(ws, "execute")
+        self.assertEqual((cmd["frame"], cmd["value"]), (2, [120, 226]))
+        self.assertEqual(self.model.decide.await_count, 2)
+        await ws.send_json(dict(kind="ack", id=cmd["id"], result="ok"))
+        await ws.close()
+
     async def test_parallel_wire_watches_survive_interleaved_commands(self):
         ws = await self.client.ws_connect("/phone", headers=self.headers)
         await ws.receive_json()
@@ -551,6 +666,79 @@ class TestPhoneSocket(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(msg["state"], "error")
             self.assertIn("可点击", msg["text"])
             await ws.close()
+
+    def stall_microphone(self):
+        upstream = MagicMock()
+        upstream.receive_json = AsyncMock(return_value={"type":"session.updated"})
+        blocked = asyncio.Event()
+        audio = []
+
+        async def write(value):
+            if value["type"] == "input_audio_buffer.append":
+                audio.append(value["audio"])
+                await blocked.wait()
+
+        async def messages():
+            await blocked.wait()
+            yield None
+
+        upstream.send_json = write
+        upstream.__aiter__.side_effect = messages
+        self.model.http.ws_connect = MagicMock()
+        self.model.http.ws_connect.return_value.__aenter__.return_value = upstream
+        self.model.proxy = None
+        return audio
+
+    async def test_stalled_voice_discards_old_turn_and_preserves_watch(self):
+        audio = self.stall_microphone()
+        self.enterContext(patch("mobile_anydive.native.live.AUDIO_SEND_TIMEOUT", .15))
+        self.enterContext(patch("mobile_anydive.native.watch.MIN_INTERVAL", 0))
+        self.model.decide.side_effect = ["watch", "notify 新画面"]
+        ws = await self.client.ws_connect("/phone", headers=self.headers)
+        await ws.receive_json()
+        await ws.send_json(dict(kind="start", control=True, continuous=True, duplex=True,
+                                action_plan=True, visual_only=True, planner_version=2,
+                                voice=True, text="持续监控画面，有变化提醒我"))
+        await ws.send_bytes(frame(1))
+        await self.until(ws, "monitors")
+        await ws.send_bytes(b"A"+bytes(1920))
+        await ws.send_bytes(b"A"+bytes(1920))
+        async with asyncio.timeout(3):
+            while self.model.http.ws_connect.call_count < 2:
+                await asyncio.sleep(.01)
+        await ws.send_bytes(b"A"+b"\x01"*1920)
+        self.assertEqual((await self.until(ws,"disconnected"))["kind"], "disconnected")
+        self.assertEqual(len(audio), 2)
+        self.assertNotEqual(*audio)
+        await ws.send_bytes(frame(2, "gray"))
+        self.assertIn("新画面", (await self.until(ws, "result"))["text"])
+        await ws.send_json(dict(kind="voice", enabled=True))
+        self.assertTrue((await self.until(ws,"voice"))["enabled"])
+        async with asyncio.timeout(2):
+            while self.model.http.ws_connect.call_count < 3:
+                await asyncio.sleep(.01)
+        await ws.send_json(dict(kind="stop"))
+        await ws.close()
+
+    async def test_audio_overload_keeps_text_frames_and_receipts_alive(self):
+        self.stall_microphone()
+        self.model.decide.side_effect = ['plan [{"action":"tap","point":[42,133]}]', "done 已处理", "done 正常"]
+        ws = await self.start(continuous=True, voice=True)
+        action = await self.until(ws, "execute")
+        # Keep a phone receipt outstanding through two consecutive stalls.
+        for phase in ("notice", "disconnected"):
+            for _ in range(255):
+                await ws.send_bytes(b"A"+bytes(1920))
+            msg = await self.until(ws, phase)
+            self.assertEqual(msg["kind"], phase)
+        await ws.send_bytes(frame(2, "gray"))
+        await ws.send_json(dict(kind="ack", id=action["id"], result="ok"))
+        self.assertEqual((await self.until(ws,"result"))["text"], "已处理")
+        await ws.send_json(dict(kind="text", text="检查画面"))
+        self.assertEqual((await self.until(ws,"result"))["text"], "正常")
+        self.assertEqual(self.model.decide.await_args.args[0].seq, 2)
+        self.assertEqual(self.model.http.ws_connect.call_count, 2)
+        await ws.close()
 
     async def test_continuous_voice_toggle(self):
         live = SimpleNamespace(
