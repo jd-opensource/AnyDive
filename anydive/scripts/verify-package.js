@@ -17,22 +17,31 @@ module.exports = async ({
         )
       : join(appOutDir, "resources");
   if (electronPlatformName === "darwin") {
+    for (const name of ["Screen", "Speech"]) {
+      require("node:child_process").execFileSync(
+        "xcrun",
+        [
+          "swiftc",
+          "-O",
+          "-target",
+          (cpu === "x64" ? "x86_64" : cpu) + "-apple-macosx13.0",
+          "-emit-library",
+          "-module-name",
+          "AnyDive" + name,
+          "-Xlinker",
+          "-install_name",
+          "-Xlinker",
+          "@rpath/" + name + ".dylib",
+          "packaging/native/" + name + ".swift",
+          "-o",
+          join(root, name + ".dylib"),
+        ],
+        { stdio: "inherit" },
+      );
+    }
     require("node:child_process").execFileSync(
-      "xcrun",
-      [
-        "swiftc",
-        "-O",
-        "-target",
-        (cpu === "x64" ? "x86_64" : cpu) + "-apple-macosx13.0",
-        "-emit-library",
-        "-Xlinker",
-        "-install_name",
-        "-Xlinker",
-        "@rpath/Screen.dylib",
-        "packaging/native/Screen.swift",
-        "-o",
-        join(root, "Screen.dylib"),
-      ],
+      process.execPath,
+      ["scripts/verify-speech.js", join(root, "Speech.dylib")],
       { stdio: "inherit" },
     );
   }
@@ -56,6 +65,10 @@ module.exports = async ({
   for (const file of [
     "/app/compatibility.js",
     "/app/dictation.js",
+    "/app/native-dictation.js",
+    "/app/mac-speech.js",
+    "/app/mac-input-method.js",
+    "/app/voice-input.js",
     "/app/narrator.js",
     "/app/pilot/memory.js",
     "/app/speech-models.js",
@@ -65,6 +78,8 @@ module.exports = async ({
     "/assets/silero-license.txt",
     "/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
     "/app/deepseek.js",
+    "/app/key-selection.js",
+    "/app/web-address.js",
     "/app/responses.js",
     "/app/applications.js",
     "/app/documents.js",

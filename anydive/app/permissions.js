@@ -40,6 +40,10 @@ function permissions(
               ? "restricted"
               : "allow",
       detail: "Allow Accessibility to click and type.",
+      screenDetail:
+        screen === "granted"
+          ? undefined
+          : "If screen recording is already enabled after an update, remove the old AnyDive entry from System Settings, add AnyDive from Applications again, then quit and reopen it.",
     };
   }
   if (platform === "win32")
@@ -104,4 +108,16 @@ async function requestMacDesktop(action, system, requestScreen, openSettings) {
     );
   }
 }
-module.exports = { permissions, requestMicrophone, requestMacDesktop };
+function needsPermissionReminder(config, platform, state) {
+  return (
+    platform === "darwin" &&
+    !config.desktopPermissionReminderShown &&
+    (state.input !== "ready" || state.screen !== "ready")
+  );
+}
+module.exports = {
+  permissions,
+  requestMicrophone,
+  requestMacDesktop,
+  needsPermissionReminder,
+};

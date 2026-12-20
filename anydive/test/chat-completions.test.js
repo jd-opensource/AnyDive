@@ -109,3 +109,81 @@ test("closed ChatCompletions client ignores late ask() and duplicate fail()", as
   assert.equal(requests, 0);
   assert.deepEqual(errors, []);
 });
+
+test("gateway clarification waits for an answer and includes earlier action receipts on continuation", async () => {
+  const errors = [],
+    bodies = [],
+    actions = [],
+    answers = [];
+  const replies = [
+    {
+      tool_calls: [
+        {
+          id: "a",
+          type: "function",
+          function: {
+            name: "desktop",
+            arguments: JSON.stringify({
+              steps: [{ action: "type", text: "draft" }],
+            }),
+          },
+        },
+      ],
+    },
+    {
+      tool_calls: [
+        {
+          id: "q",
+          type: "function",
+          function: {
+            name: "ask_user",
+            arguments: JSON.stringify({
+              question: "保存到哪里？",
+              options: ["桌面", "下载"],
+            }),
+          },
+        },
+      ],
+    },
+    { content: "已保存" },
+  ];
+  const client = makeClient(async (_, options) => {
+    bodies.push(JSON.parse(options.body));
+    return Response.json({
+      choices: [
+        {
+          finish_reason: replies[0].tool_calls ? "tool_calls" : "stop",
+          message: { role: "assistant", ...replies.shift() },
+        },
+      ],
+    });
+  }, errors);
+  client.act = async (steps) => {
+    actions.push(steps);
+    return "Draft typed";
+  };
+  client.done = (answer) => answers.push(answer);
+  const { Questions } = require("../app/questions");
+  let asked;
+  const ready = new Promise((resolve) => {
+    asked = resolve;
+  });
+  const questions = new Questions((value) => {
+    if (value) asked();
+  });
+  client.askUser = (value, signal) => questions.ask(value, signal);
+  const task = client.ask("保存文件");
+  await ready;
+  assert.equal(bodies.length, 2);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(answers, []);
+  questions.answer("下载");
+  await task;
+  assert.deepEqual(errors, []);
+  assert.deepEqual(answers, ["已保存"]);
+  const final = JSON.stringify(bodies.at(-1));
+  assert.match(final, /保存文件/);
+  assert.match(final, /Draft typed/);
+  assert.match(final, /下载/);
+  client.close();
+});

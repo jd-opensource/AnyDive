@@ -1,4 +1,5 @@
 const WebSocket = require("ws");
+const questions = require("../questions");
 const { tool, desktopFunction } = require("./dsl");
 const { openAIBase } = require("../gateway-url");
 const url = openAIBase + "/responses";
@@ -175,8 +176,12 @@ class Transport {
             : this.grammar
               ? tool
               : { ...tool, format: { type: "text" } },
+          ...(base.allowQuestions
+            ? [{ type: "function", ...questions.tool, strict: true }]
+            : []),
         ],
       };
+      delete options.allowQuestions;
       if (base.tool_choice === "none") {
         delete options.tools;
         delete options.parallel_tool_calls;

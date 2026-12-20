@@ -1,5 +1,9 @@
 const { setTimeout: delay } = require("node:timers/promises");
-const { actionGuard, watchClicks } = require("../input-guard");
+const {
+  actionGuard,
+  watchClicks,
+  watchPhysicalMotion,
+} = require("../input-guard");
 const marks = ["box", "label", "highlight", "arrow", "line", "circle", "clear"];
 function sendsInput({ action }) {
   return (
@@ -40,6 +44,7 @@ async function execute(steps, ctx, signal, receipt) {
   const clicks = ctx.clicks ?? watchClicks(driver);
   const inspect = actionGuard({
     clicks,
+    physicalMotion: watchPhysicalMotion(driver),
     mode: ctx.mode,
     motion: ctx.motion,
     point,

@@ -24,7 +24,7 @@ function needsReview(step) {
 }
 const mutates = (s) =>
   s.action.includes("click") ||
-  ["type", "press", "scroll", "open"].includes(s.action);
+  ["type", "press", "scroll", "open", "open_url"].includes(s.action);
 function signature({ action, x, y, dy, text }, item) {
   if (action.includes("click"))
     return JSON.stringify([

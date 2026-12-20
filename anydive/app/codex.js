@@ -1,3 +1,4 @@
+const questions = require("./questions");
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
@@ -160,6 +161,7 @@ function navigation(step) {
   return (
     step?.action === "scroll" ||
     step?.action === "open" ||
+    step?.action === "open_url" ||
     (step?.action === "press" &&
       /^(?:primary\+[0-9tfl=-]|ctrl\+(?:shift\+)?tab|pageup|pagedown)$/.test(
         step.text,
@@ -238,9 +240,20 @@ class Subscription {
       environments: [],
       baseInstructions:
         instructions +
-        " Only use the desktop function. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests.",
+        " Only use desktop and ask_user. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests." +
+        (this.askUser ? questions.instructions : ""),
       developerInstructions: this.preferences || null,
       dynamicTools: [
+        ...(this.askUser
+          ? [
+              {
+                type: "function",
+                name: questions.tool.name,
+                description: questions.tool.description,
+                inputSchema: questions.tool.parameters,
+              },
+            ]
+          : []),
         {
           type: "function",
           name: tool.name,
@@ -344,6 +357,38 @@ class Subscription {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
+      if (p.tool === "ask_user" && this.askUser) {
+        active.pending = true;
+        const answer = await this.askUser(questions.validate(p.arguments));
+        if (this.current !== active || this.closed) return;
+        this.arm();
+        const imageUrl = await this.frame();
+        if (this.current !== active || this.closed) return;
+        const hint = this.observe && (await this.observe(imageUrl));
+        if (this.current !== active || this.closed) return;
+        active.lastFrame = frameHash(imageUrl);
+        active.pending = false;
+        this.server.send({
+          id,
+          result: {
+            success: true,
+            contentItems: [
+              {
+                type: "inputText",
+                text: JSON.stringify({
+                  answer,
+                  instruction:
+                    "Continue the original task from completed actions using this fresh screenshot.",
+                  hint,
+                }),
+              },
+              { type: "inputImage", imageUrl },
+            ],
+          },
+        });
+        this.status("Thinking…");
+        return;
+      }
       if (
         p.tool !== "desktop" ||
         (++active.rounds > 20 && !this.autonomous?.())

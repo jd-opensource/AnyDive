@@ -137,7 +137,7 @@ test("localization picks up text rendered after the first pass and stays reversi
   assert.equal(label.data, "启动语音");
 });
 
-test("default interface is English and independent of command language", () => {
+test("new installs default to Chinese and preserve an explicit English choice", () => {
   const { saveConfig } = require("../app/providers");
   const form = {
     provider: "custom",
@@ -147,7 +147,9 @@ test("default interface is English and independent of command language", () => {
     preferences: "",
   };
   const a = saveConfig({}, form, {}, {});
-  assert.equal(a.interfaceLanguage, "en");
+  assert.equal(a.interfaceLanguage, "zh-Hans");
+  const english = saveConfig(a, { ...form, interfaceLanguage: "en" }, {}, {});
+  assert.equal(saveConfig(english, form, {}, {}).interfaceLanguage, "en");
   const b = saveConfig(a, { ...form, interfaceLanguage: "zh-Hans" }, {}, {});
   assert.equal(b.interfaceLanguage, "zh-Hans");
   assert.equal(b.language, a.language);

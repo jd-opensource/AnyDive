@@ -100,9 +100,6 @@ const windowsBar = (() => {
     if (panel.classList.contains("windows")) return;
     panel.classList.add("windows");
     $("vision").remove();
-    // Keep the endpoint in place as its voice options appear.
-    $("cloudVoice").before($("customBase"));
-    $("model").after($("cloudVoice"));
     document.addEventListener(
       "keydown",
       (event) => {

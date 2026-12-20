@@ -82,12 +82,12 @@ class Dictation {
     this.reset();
     return this.serial.then(() => this.vad.close()).catch(() => {});
   }
-  invalidate() {
+  invalidate(clearCaption = true) {
     this.generation++;
     const dirty = this.parts.length > 0;
     if (this.active || this.on) this.suppress = true;
     this.reset();
-    this.cb.clear?.();
+    if (clearCaption) this.cb.clear?.();
     if (dirty && !this.closed) this.connect();
   }
   connect() {

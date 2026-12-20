@@ -6,9 +6,18 @@ contextBridge.exposeInMainWorld("anydive", {
   },
   send: (name, ...args) => {
     if (
-      ["resize", "stop", "hide", "result", "audio", "command", "warm"].includes(
-        name,
-      )
+      [
+        "resize",
+        "windowDrag",
+        "stop",
+        "stopNarration",
+        "narrationState",
+        "hide",
+        "result",
+        "audio",
+        "command",
+        "warm",
+      ].includes(name)
     )
       ipc.send(name, ...args);
   },
@@ -19,8 +28,18 @@ contextBridge.exposeInMainWorld("anydive", {
         "windows:list",
         "windows:select",
         "voice",
+        "dictation",
         "save",
+        "savePermissionKey",
+        "saveKey",
+        "checkKey",
+        "saveVoice",
+        "saveGeneral",
+        "captureVoiceHotkey",
+        "macSpeechInfo",
+        "testVoice",
         "settings",
+        "permissionReminderSeen",
         "dryRun",
         ...(process.platform === "win32" ? [] : ["vision"]),
         "pointerMode",

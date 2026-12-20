@@ -1,3 +1,4 @@
+const questions = require("./questions");
 const WebSocket = require("ws");
 const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -92,6 +93,7 @@ class Gemini {
       key,
       this.model,
       this.preferences,
+      !!this.askUser,
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
@@ -360,6 +362,46 @@ class Gemini {
       (turn.rounds + calls.length > 20 && !this.autonomous?.())
     )
       throw Error("Paused. Ask to continue.");
+    if (calls.some((call) => call.name === "ask_user")) {
+      const call = calls[0];
+      if (
+        calls.length !== 1 ||
+        call.name !== "ask_user" ||
+        !this.askUser ||
+        typeof call.id !== "string" ||
+        !call.id ||
+        this.seen.has(call.id)
+      )
+        throw Error("Invalid question tool call.");
+      this.seen.add(call.id);
+      turn.pending = new Set([call.id]);
+      clearTimeout(this.timer);
+      const answer = await this.askUser(
+        questions.validate(call.args),
+        turn.controller.signal,
+      );
+      if (this.turn !== turn) return;
+      this.arm();
+      const data = await this.screen.update(this.direct);
+      if (this.turn !== turn) return;
+      const hint = this.observe && (await this.observe(this.screen.previous));
+      if (this.turn !== turn) return;
+      turn.observed = true;
+      turn.pending = null;
+      this.deadline(turn);
+      for (const message of this.wire.results(
+        [
+          {
+            id: call.id,
+            name: "ask_user",
+            response: { output: JSON.stringify({ answer, hint }) },
+          },
+        ],
+        data,
+      ))
+        this.send(message);
+      return;
+    }
     const ids = new Set();
     const batches = calls.map((c) => {
       if (

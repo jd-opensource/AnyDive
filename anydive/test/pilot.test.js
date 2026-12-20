@@ -236,6 +236,61 @@ function setup(outputs) {
   );
   return { pilot, requests, messages, errors, ctx, frames: () => frames };
 }
+
+test("a fresh informational question uses the current screen without starting an action task", async () => {
+  const f = setup([
+    {
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          content: [
+            { type: "output_text", text: "当前结果显示了两种研究方向。" },
+          ],
+        },
+      ],
+    },
+  ]);
+  f.pilot.c.askUser = assert.fail;
+  const reports = [];
+  f.pilot.c.done = (text, details) => reports.push({ text, details });
+  await f.pilot.ask("帮我总结一下当前结果");
+  assert.deepEqual(f.ctx.events, []);
+  assert.equal(f.frames(), 1);
+  assert.equal(f.pilot.pending, false);
+  assert.equal(reports[0].details.kind, "answer");
+  assert.deepEqual(f.errors, []);
+});
+
+test("a new action after a screen question replaces the paused goal while retaining the answer context", async () => {
+  const f = setup([
+    {
+      status: "completed",
+      output: [
+        {
+          type: "message",
+          content: [{ type: "output_text", text: "第二篇讨论视觉模型。" }],
+        },
+      ],
+    },
+    batch(1, "press enter"),
+    batch(2, 'done "已打开第二篇"'),
+  ]);
+  f.pilot.c.askUser = assert.fail;
+  f.pilot.pending = true;
+  f.pilot.goal = "earlier task";
+  f.pilot.progress = 3;
+  await f.pilot.ask("第二篇讲的是什么");
+  assert.deepEqual(f.ctx.events, []);
+  assert.equal(f.pilot.goal, "earlier task");
+  await f.pilot.ask("那就打开第二篇");
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.ctx.events, [["key", "enter"]]);
+  assert.equal(f.pilot.goal, "那就打开第二篇");
+  const checkpoint = JSON.parse(f.requests[1][1][0].content);
+  assert.equal(checkpoint.request, "那就打开第二篇");
+  assert.match(JSON.stringify(checkpoint), /第二篇讨论视觉模型/);
+});
 test("long tasks keep a bounded text history and identical screens pass through", async () => {
   const f = setup([
     ...Array.from({ length: 23 }, (_, i) => batch(i, "inspect")),
@@ -1215,6 +1270,46 @@ test("Autonomous Pilot detects physical takeover between Tab and Enter", async (
   }
 });
 
+test("an enabled input hold resumes with a new screen and a partial receipt, never the old suffix", async () => {
+  const f = setup([
+    batch(1, "press tab\npress enter"),
+    batch(2, 'done "continued"'),
+  ]);
+  let typing = false,
+    paused;
+  const waiting = new Promise((resolve) => {
+    paused = resolve;
+  });
+  let resume;
+  f.ctx.taken = () => typing && "Paused · Keyboard input detected";
+  f.ctx.driver.press = (key) => {
+    f.ctx.events.push(key);
+    typing = true;
+  };
+  f.pilot.env.waitForInputResume = async () => {
+    paused();
+    await new Promise((resolve) => {
+      resume = resolve;
+    });
+    typing = false;
+  };
+  const running = f.pilot.ask("continue the original task");
+  await waiting;
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.ctx.events, ["tab"]);
+  resume();
+  await running;
+  assert.equal(f.frames(), 2);
+  assert.equal(f.requests.length, 2);
+  assert.deepEqual(f.ctx.events, ["tab"]);
+  assert.equal(f.pilot.progress, 1);
+  assert.equal(f.pilot.log[0].completed, 1);
+  assert.equal(f.pilot.log[0].remaining, 1);
+  assert.match(f.pilot.log[0].error, /Remaining steps were skipped/);
+  assert.deepEqual(f.messages, ["continued"]);
+  assert.deepEqual(f.errors, []);
+});
+
 test("a posted macOS move can finish late, but never masks takeover or cancellation", async () => {
   for (const event of [
     "arrival",
@@ -1278,3 +1373,155 @@ test("returning to the starting point after a posted move lands still stops the 
   assert.equal(samples, 3);
   assert.deepEqual(ctx.events, [["move", 900, 800, false]]);
 });
+
+const questionCall = (id) => ({
+  status: "completed",
+  output: [
+    {
+      type: "function_call",
+      name: "ask_user",
+      call_id: id,
+      arguments: JSON.stringify({
+        question: "桌面还是下载？",
+        options: ["桌面", "下载"],
+      }),
+    },
+  ],
+});
+test("Pilot tags factual replies after clarification for narration in both text and done form", async () => {
+  for (const plain of [true, false]) {
+    const answer = "她目前在上海任教。";
+    const output = plain
+      ? {
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: answer }],
+            },
+          ],
+        }
+      : batch(2, "done " + JSON.stringify(answer));
+    const f = setup([questionCall("q1"), output]);
+    const replies = [];
+    f.pilot.c.done = (text, details) => replies.push({ text, details });
+    f.pilot.c.askUser = async () => "是的";
+    await f.pilot.ask("帮我查一下这位作者的任教城市");
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(replies, [{ text: answer, details: { kind: "answer" } }]);
+    assert.deepEqual(f.ctx.events, []);
+  }
+});
+test("Pilot narrates plain answers and keeps completed action batches silent", async () => {
+  const direct = setup([batch(1, 'done "这是页面上的说明。"')]);
+  const answers = [];
+  direct.pilot.c.done = (text, details) => answers.push({ text, details });
+  await direct.pilot.ask("页面细节");
+  assert.deepEqual(answers, [
+    { text: "这是页面上的说明。", details: { kind: "answer" } },
+  ]);
+
+  const acted = setup([batch(1, 'type "draft"'), batch(2, 'done "已保存"')]);
+  const results = [];
+  acted.pilot.c.done = (text, details) => results.push({ text, details });
+  await acted.pilot.ask("输入 draft 并保存");
+  assert.deepEqual(results, [{ text: "已保存", details: { kind: "result" } }]);
+});
+test("model questions pause without completing the task and resume from action receipts with a fresh frame", async () => {
+  const f = setup([
+    batch(1, 'type "draft"'),
+    questionCall("q1"),
+    batch(3, 'done "已保存"'),
+  ]);
+  const { Questions } = require("../app/questions");
+  let asked;
+  const ready = new Promise((resolve) => {
+    asked = resolve;
+  });
+  const questions = new Questions((value) => {
+    if (value) asked();
+  });
+  f.pilot.c.askUser = (value, signal) => questions.ask(value, signal);
+  const task = f.pilot.ask("保存文件");
+  await ready;
+  assert.equal(f.requests.length, 2);
+  assert.deepEqual(f.messages, []);
+  assert(f.pilot.pending);
+  assert.equal(f.pilot.goal, "保存文件");
+  assert.deepEqual(f.ctx.events, [["type", "draft"]]);
+  questions.answer("下载");
+  await task;
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.messages, ["已保存"]);
+  assert.equal(f.frames(), 3);
+  assert.deepEqual(f.ctx.events, [["type", "draft"]]);
+  const continuation = f.requests[2];
+  assert.match(JSON.stringify(continuation), /下载/);
+  assert.match(JSON.stringify(continuation), /保存文件/);
+  assert.match(JSON.stringify(continuation), /draft/);
+  assert.equal(f.pilot.pending, false);
+});
+test("cancelling during a model question cannot execute remaining actions", async () => {
+  const f = setup([questionCall("q"), batch(2, 'type "must not run"')]);
+  let asked;
+  const ready = new Promise((resolve) => {
+    asked = resolve;
+  });
+  const { Questions } = require("../app/questions");
+  const questions = new Questions((value) => {
+    if (value) asked();
+  });
+  f.pilot.c.askUser = (value, signal) => questions.ask(value, signal);
+  const task = f.pilot.ask("保存文件");
+  await ready;
+  f.pilot.close();
+  await task;
+  assert.equal(questions.answer("下载"), false);
+  assert.deepEqual(f.ctx.events, []);
+  assert.equal(f.requests.length, 1);
+});
+
+test(
+  "plain answers and done commands that ask a direct question retain the task until answered",
+  { timeout: 3000 },
+  async () => {
+    const text = "可以按年份筛选，也可以重新搜索。你想用哪种方式？";
+    for (const response of [
+      {
+        status: "completed",
+        output: [{ type: "message", content: [{ type: "output_text", text }] }],
+      },
+      batch(2, "done " + JSON.stringify(text)),
+    ]) {
+      const f = setup([
+        batch(1, 'type "draft"'),
+        response,
+        batch(3, 'done "已完成"'),
+      ]);
+      const { Questions } = require("../app/questions");
+      let asked;
+      const ready = new Promise((resolve) => {
+        asked = resolve;
+      });
+      const questions = new Questions((value) => {
+        if (value) asked();
+      });
+      f.pilot.c.askUser = (value, signal) => questions.ask(value, signal);
+      const task = f.pilot.ask("整理作者论文");
+      await ready;
+      assert.equal(questions.pending.question, text);
+      assert.equal(f.requests.length, 2);
+      assert.deepEqual(f.messages, []);
+      questions.answer("重新搜索");
+      await task;
+      assert.deepEqual(f.errors, []);
+      assert.deepEqual(f.messages, ["已完成"]);
+      assert.deepEqual(f.ctx.events, [["type", "draft"]]);
+      assert.equal(f.frames(), 3);
+      assert.match(JSON.stringify(f.requests[2]), /整理作者论文/);
+      assert.match(JSON.stringify(f.requests[2]), /重新搜索/);
+      assert.match(JSON.stringify(f.requests[2]), /draft/);
+    }
+  },
+);

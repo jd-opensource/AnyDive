@@ -44,6 +44,80 @@ const sample = {
   model: "gpt-realtime",
   autoListen: true,
 };
+test("a saved connection survives a restart before desktop permissions finish", () => {
+  const secure = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value).map((byte) => byte ^ 0x5a),
+    decryptString: (value) =>
+      Buffer.from(value)
+        .map((byte) => byte ^ 0x5a)
+        .toString(),
+  };
+  const entered = {
+    provider: "custom",
+    model: "vision-model",
+    baseUrl: "https://api.example.com/v1",
+    key: "test-key-before-permissions",
+    preferences: "",
+    pendingSetup: true,
+    autoListen: true,
+    interfaceLanguage: "zh-Hans",
+    voiceInput: "macos",
+  };
+  const saved = saveConfig({}, entered, secure, {}, "darwin");
+  const disk = JSON.stringify(saved);
+  assert.equal(disk.includes(entered.key), false);
+  const restarted = JSON.parse(disk);
+  assert.equal(restarted.onboarded, false);
+  assert.equal(restarted.autoListen, false);
+  assert.equal(restarted.interfaceLanguage, "zh-Hans");
+  assert.equal(restarted.voiceInput, "macos");
+  assert.equal(credentials(restarted, {}).custom.saved, true);
+  assert.equal(readKey("custom", restarted, secure, {}), entered.key);
+  const completed = saveConfig(
+    restarted,
+    {
+      ...entered,
+      key: "",
+      pendingSetup: false,
+    },
+    secure,
+    {},
+  );
+  assert.equal(completed.onboarded, true);
+  assert.equal(completed.autoListen, false);
+  assert.equal(readKey("custom", completed, secure, {}), entered.key);
+});
+
+test("checkpointing an existing connection preserves completion and rejects plaintext storage", () => {
+  const initial = saveConfig({}, sample, storage, {});
+  const checkpoint = saveConfig(
+    initial,
+    {
+      ...sample,
+      key: "",
+      pendingSetup: true,
+    },
+    storage,
+    {},
+  );
+  assert.equal(checkpoint.onboarded, true);
+  assert.equal(checkpoint.autoListen, false);
+  assert.equal(readKey("api", checkpoint, storage, {}), sample.key);
+  assert.throws(
+    () =>
+      saveConfig(
+        {},
+        { ...sample, pendingSetup: true },
+        {
+          ...storage,
+          isEncryptionAvailable: () => false,
+        },
+        {},
+      ),
+    /key store/,
+  );
+});
 test("ChatGPT local voice is opt-in and survives switching providers", () => {
   const prefs = { provider: "chatgpt", model: "mock", preferences: "" };
   const initial = saveConfig({}, prefs, storage, {});
@@ -321,4 +395,27 @@ test("Mac builds include microphone usage text and an audio-input entitlement fo
       /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\s*\/>/,
     );
   }
+});
+
+test("missing Mac desktop access is reminded once, independently of microphone permission", () => {
+  const { needsPermissionReminder } = require("../app/permissions");
+  const state = { input: "allow", screen: "ready", mic: "ready" };
+  assert.equal(needsPermissionReminder({}, "darwin", state), true);
+  assert.equal(
+    needsPermissionReminder(
+      { desktopPermissionReminderShown: true },
+      "darwin",
+      state,
+    ),
+    false,
+  );
+  assert.equal(
+    needsPermissionReminder({}, "darwin", {
+      input: "ready",
+      screen: "ready",
+      mic: "allow",
+    }),
+    false,
+  );
+  assert.equal(needsPermissionReminder({}, "win32", state), false);
 });

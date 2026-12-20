@@ -4,6 +4,7 @@ const { needsReview } = require("../controls/guard");
 const { inspect } = require("./safety");
 const titles = {
   open: "Open",
+  open_url: "Open website",
   create_text: "Create text file",
   move: "Move pointer",
   click: "Click",
@@ -23,6 +24,8 @@ const annotation = (s) => ["label", "box", "line"].includes(s.action);
 function describe(step, tr) {
   const title = tr(titles[step.action]);
   switch (step.action) {
+    case "open_url":
+      return title + " · " + step.text;
     case "open":
       return (
         title +

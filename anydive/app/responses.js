@@ -1,4 +1,4 @@
-function body(model, messages, tool) {
+function body(model, messages, tool, questionTool) {
   const [system, ...turns] = messages;
   const input = turns.flatMap((turn) => {
     if (turn.outputItems) return turn.outputItems;
@@ -29,17 +29,24 @@ function body(model, messages, tool) {
     store: false,
     instructions: system.content,
     input,
-    ...(tool
+    ...(tool || questionTool
       ? {
           parallel_tool_calls: false,
           tools: [
-            {
-              type: "function",
-              name: tool.name,
-              description: tool.description,
-              parameters: tool.parameters,
-              strict: false,
-            },
+            ...(questionTool
+              ? [{ type: "function", ...questionTool, strict: true }]
+              : []),
+            ...(tool
+              ? [
+                  {
+                    type: "function",
+                    name: tool.name,
+                    description: tool.description,
+                    parameters: tool.parameters,
+                    strict: false,
+                  },
+                ]
+              : []),
           ],
         }
       : {}),

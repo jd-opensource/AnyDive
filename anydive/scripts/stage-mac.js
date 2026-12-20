@@ -6,7 +6,7 @@ function cleanBuildPaths(file) {
     throw Error("Expected a private staging copy");
   const data = fs.readFileSync(file);
   const paths =
-    /\/Users\/[^/\0\s]+\/(?=projects\/tesseract-wasm\/|work\/rygel\/)/g;
+    /\/Users\/[^/\0\s]+\/(?=projects\/tesseract-wasm\/|work\/rygel\/|luigi\/src\/koffi\/)/g;
   const text = data.toString("latin1");
   for (const match of text.matchAll(paths)) {
     const start = match.index;
@@ -65,3 +65,4 @@ module.exports = (build) => {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 };
+module.exports.cleanBuildPaths = cleanBuildPaths;

@@ -404,3 +404,42 @@ test("Fast requires an advertised tier and explicit selection", async () => {
     assert.equal(bot.speech.pauseBlocks, expected ? 13 : 18);
   }
 });
+
+test("ChatGPT asks through a dynamic tool and resumes with the answer and a fresh screen", async () => {
+  let answer, notified;
+  const requested = new Promise((resolve) => {
+    notified = resolve;
+  });
+  const { bot, events } = client(Mock, {
+    askUser: async (question) => {
+      assert.equal(question.question, "保存到哪里？");
+      notified();
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+  });
+  await bot.ask("保存文件");
+  const work = bot.receive({
+    id: 41,
+    method: "item/tool/call",
+    params: {
+      threadId: "test",
+      turnId: "turn",
+      tool: "ask_user",
+      arguments: { question: "保存到哪里？", options: ["桌面", "下载"] },
+    },
+  });
+  await requested;
+  assert.equal(events.filter((v) => v === "frame").length, 1);
+  assert(!bot.server.messages.some((message) => message.id === 41));
+  await assert.rejects(bot.receive({ ...tool, id: 42 }), /overlapping/);
+  answer("下载");
+  await work;
+  assert.equal(events.filter((v) => v === "frame").length, 2);
+  const response = bot.server.messages.find((message) => message.id === 41);
+  assert.match(response.result.contentItems[0].text, /下载/);
+  assert.equal(response.result.contentItems[1].type, "inputImage");
+  assert.equal(bot.current.id, "turn");
+  bot.close();
+});

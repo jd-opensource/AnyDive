@@ -9,7 +9,7 @@ function desktop(interrupt) {
   let pointer = { x: 20, y: 20 },
     clicked = false;
   const types = [];
-  const buttons = { 1: 0, 3: 0 };
+  const buttons = { 1: 0, 3: 0, 5: 0, 6: 0, 7: 0, 27: 0 };
   const lib = {
     func(name) {
       if (name === "CGEventCreateMouseEvent")

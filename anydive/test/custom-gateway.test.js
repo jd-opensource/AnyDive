@@ -20,6 +20,7 @@ const save = (config, changes = {}, env = {}) =>
       provider: "custom",
       model: "@org/vision+local",
       baseUrl: root,
+      voiceInput: "provider",
       autoListen: true,
       preferences: "",
       ...changes,

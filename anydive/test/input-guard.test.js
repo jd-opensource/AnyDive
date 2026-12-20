@@ -5,6 +5,7 @@ const {
   actionGuard,
   inputReason,
   Takeover,
+  Reobserve,
   movedDuringAction,
   watchMovement,
   alignWindowsPointer,
@@ -28,6 +29,19 @@ test("Windows gamepad state cannot masquerade as typing or mask real keys", () =
     windowsTyping(() => 1),
     false,
   );
+});
+
+test("a pointer mismatch without physical movement replans instead of blaming the user", async () => {
+  for (const physical of [false, true]) {
+    const check = actionGuard({
+      mode: "autonomous",
+      point: () => point(300),
+      taken: () => false,
+      move: assert.fail,
+      physicalMotion: { changed: () => physical },
+    });
+    await assert.rejects(check(point(0)), physical ? Takeover : Reobserve);
+  }
 });
 
 test("pointer modes have bounded defaults even with malformed preferences", () => {

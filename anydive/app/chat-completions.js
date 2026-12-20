@@ -1,3 +1,5 @@
+const questions = require("./questions");
+const interaction = require("./interaction");
 const { Speech } = require("./speech");
 const { readMessage } = require("./chat-stream");
 const { instructions } = require("./realtime");
@@ -41,6 +43,18 @@ class ChatCompletions {
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;
     try {
+      const readOnly = !!this.askUser && interaction.readOnly(text);
+      const continuing = interaction.resume(text);
+      const resuming =
+        continuing && this.pausedTask
+          ? this.pausedTask
+          : this.correction || (readOnly ? this.dialogue : null);
+      if (readOnly && resuming && !resuming.readOnly && !resuming.completed)
+        this.pausedTask = resuming;
+      else if (!readOnly) this.pausedTask = null;
+      this.correction = null;
+      if (resuming?.execution) await resuming.execution.catch(() => {});
+      if (turn.signal.aborted) return;
       if (audio && this.speech.recognize) {
         this.arm();
         this.status("Transcribing locally…");
@@ -68,14 +82,27 @@ class ChatCompletions {
         {
           role: "system",
           content:
-            (withScreen
-              ? instructions
-              : "Answer in text. Screen sharing is off. Ask the user to enable Vision for desktop tasks. Never claim a desktop action was executed.") +
+            (readOnly
+              ? interaction.answerOnly
+              : withScreen
+                ? instructions
+                : "Answer in text. Screen sharing is off. Ask the user to enable Vision for desktop tasks. Never claim a desktop action was executed.") +
+            (this.askUser ? interaction.instructions : "") +
+            (this.askUser ? questions.instructions : "") +
             "\n" +
             this.preferences,
         },
-        ...(this.memory?.messages() ?? this.history),
+        ...(resuming?.messages.slice(1) ??
+          this.memory?.messages() ??
+          this.history),
       ];
+      const dialogue = (this.dialogue = {
+        messages,
+        running: true,
+        readOnly,
+        answeredAt: resuming?.answeredAt,
+        actedAfterAnswer: false,
+      });
       const prompt = audio
         ? {
             type: "input_audio",
@@ -83,13 +110,17 @@ class ChatCompletions {
           }
         : { type: "text", text };
       const historyEnd = messages.length;
-      const seen = new Set();
+      const seen = new Set(
+        messages.flatMap(
+          (message) => message.tool_calls?.map((call) => call.id) || [],
+        ),
+      );
       let corrected = false;
       for (let i = 0; i < 20 || (withScreen && this.autonomous?.()); i++) {
         // Retain the original request and 19 recent screen/action/result groups.
         if (messages.length > historyEnd + 60)
           messages.splice(historyEnd + 3, 3);
-        this.arm();
+        if (!readOnly) this.arm();
         if (withScreen) this.status("Looking…");
         const url = withScreen ? await this.frame() : null;
         if (turn.signal.aborted) return;
@@ -117,20 +148,32 @@ class ChatCompletions {
           },
           body: JSON.stringify(
             responses
-              ? responses.body(this.model, messages, withScreen ? tool : null)
+              ? responses.body(
+                  this.model,
+                  messages,
+                  withScreen && !readOnly ? tool : null,
+                  this.askUser ? questions.tool : null,
+                )
               : {
                   model: this.model,
                   ...(this.constructor.stream ? { stream: true } : {}),
                   messages,
                   tools: [
-                    {
-                      type: "function",
-                      function: {
-                        name: tool.name,
-                        description: tool.description,
-                        parameters: tool.parameters,
-                      },
-                    },
+                    ...(this.askUser
+                      ? [{ type: "function", function: questions.tool }]
+                      : []),
+                    ...(!readOnly
+                      ? [
+                          {
+                            type: "function",
+                            function: {
+                              name: tool.name,
+                              description: tool.description,
+                              parameters: tool.parameters,
+                            },
+                          },
+                        ]
+                      : []),
                   ],
                   ...this.options?.(),
                 },
@@ -160,6 +203,16 @@ class ChatCompletions {
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
+          const question = this.askUser && questions.fromReply(message.content);
+          if (question) {
+            const answer = await this.askUser(question, turn.signal);
+            if (turn.signal.aborted) return;
+            dialogue.answeredAt = Date.now();
+            dialogue.actedAfterAnswer = false;
+            content.splice(1);
+            messages.push(message, { role: "user", content: answer });
+            continue;
+          }
           if (this.memory)
             this.memory.add(text || "Previous spoken request", message.content);
           else
@@ -168,10 +221,41 @@ class ChatCompletions {
               { role: "user", content: text || "Previous spoken request" },
               { role: "assistant", content: message.content },
             ].slice(-8);
-          this.done(message.content);
+          dialogue.completed = true;
+          this.done(message.content, {
+            kind: interaction.replyKind(message.content, {
+              readOnly,
+              acted: dialogue.actedAfterAnswer,
+            }),
+          });
           return;
         }
         if (
+          message.tool_calls.length === 1 &&
+          message.tool_calls[0].function?.name === "ask_user" &&
+          this.askUser
+        ) {
+          const call = message.tool_calls[0];
+          if (typeof call.id !== "string" || !call.id || seen.has(call.id))
+            throw Error("Paused · Duplicate tool request.");
+          seen.add(call.id);
+          const question = questions.validate(
+            JSON.parse(call.function.arguments),
+          );
+          const answer = await this.askUser(question, turn.signal);
+          if (turn.signal.aborted) return;
+          dialogue.answeredAt = Date.now();
+          dialogue.actedAfterAnswer = false;
+          content.splice(1);
+          messages.push(message, {
+            role: "tool",
+            tool_call_id: call.id,
+            content: JSON.stringify({ answer }),
+          });
+          continue;
+        }
+        if (
+          readOnly ||
           !withScreen ||
           message.tool_calls.length !== 1 ||
           !message.tool_calls[0]?.id ||
@@ -205,19 +289,57 @@ class ChatCompletions {
           });
           continue;
         }
-        const result = await this.act(steps);
-        if (turn.signal.aborted) return;
         content.splice(1);
-        messages.push(message, {
-          role: "tool",
-          tool_call_id: call.id,
-          content: result || "Executed",
-        });
+        messages.push(message);
+        const progress = { completed: 0 };
+        dialogue.actedAfterAnswer = true;
+        let result,
+          completed = false;
+        const execution = (dialogue.execution = Promise.resolve().then(() =>
+          this.act(steps, false, undefined, progress),
+        ));
+        try {
+          result = await execution;
+          completed = true;
+        } finally {
+          dialogue.execution = null;
+          messages.push({
+            role: "tool",
+            tool_call_id: call.id,
+            content: completed
+              ? result || "Executed"
+              : JSON.stringify({
+                  interrupted: true,
+                  completed: progress.completed,
+                  uncertainStep:
+                    progress.completed > progress.current
+                      ? null
+                      : (progress.current ?? "unknown"),
+                  charactersEnteredInCurrentStep: progress.partial || 0,
+                  instruction:
+                    "Do not repeat completed steps. Inspect the current screen before following the user's correction; ask if an interrupted action's effect is unclear.",
+                }),
+          });
+        }
+        if (turn.signal.aborted) return;
       }
       throw Error("Paused after 20 steps.");
     } catch (e) {
       if (!turn.signal.aborted) this.fail(e.message);
+    } finally {
+      if (this.turn === turn && this.dialogue) this.dialogue.running = false;
     }
+  }
+  speechStarted() {
+    if (
+      this.pilot ||
+      !this.dialogue ||
+      (!this.dialogue.running &&
+        Date.now() - (this.dialogue.answeredAt || 0) > 30000)
+    )
+      return false;
+    this.correction = this.dialogue;
+    return true;
   }
   interrupt() {
     this.pilot?.pause();
@@ -232,6 +354,8 @@ class ChatCompletions {
     this.turn?.abort();
     this.speech.reset();
     this.history = [];
+    this.dialogue = this.correction = null;
+    this.pausedTask = null;
   }
   fail(message) {
     if (this.closed) return;

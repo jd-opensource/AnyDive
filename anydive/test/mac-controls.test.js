@@ -257,6 +257,8 @@ test("macOS stops after cancellation or lost focus at the last check, never retr
 });
 
 test("macOS limits traversal and never presses non-buttons", (t) => {
+  // Test the node cap independently of scheduling delays on busy CI runners.
+  t.mock.method(performance, "now", () => 0);
   const ax = fixture(t);
   ax.button.AXRole = "AXLink";
   for (let i = 0; i < 400; i++) ax.add({ AXRole: "AXStaticText" });

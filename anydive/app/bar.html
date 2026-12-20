@@ -101,6 +101,23 @@
       <section id="captions" hidden dir="auto" aria-live="polite">
         <span id="spoken"></span><span id="draft"></span>
       </section>
+      <section
+        id="questionPanel"
+        class="voiceTestPanel"
+        hidden
+        aria-live="polite"
+      >
+        <b>Waiting for your answer</b>
+        <p id="questionText" dir="auto"></p>
+        <div id="questionChoices"></div>
+        <p id="questionHint">
+          Reply by voice or type above. The task will continue after your
+          answer.
+        </p>
+      </section>
+      <button id="stopNarration" type="button" hidden>
+        Stop reading aloud
+      </button>
       <section id="response" hidden>
         <div role="status" id="answer" dir="auto"></div>
         <button id="dismiss" title="Dismiss">×</button>
@@ -110,7 +127,7 @@
         <div id="traceRows" tabindex="0"></div>
       </details>
       <form id="settings" hidden>
-        <header>
+        <header title="Drag to move AnyDive">
           <img src="../assets/icon.svg" width="36" alt="" />
           <div>
             <strong id="title">Welcome to AnyDive</strong
@@ -119,10 +136,21 @@
           <button type="button" id="back" aria-label="Close settings">×</button>
         </header>
         <nav id="settingsTabs">
-          <button type="button" id="tabConnection">Connection</button
+          <button type="button" id="tabConnection">Model service</button
+          ><button type="button" id="tabVoice">Voice input</button
           ><button type="button" id="tabPermissions">Permissions</button
-          ><button type="button" id="tabOptions">Preferences</button>
+          ><button type="button" id="tabOptions">General</button>
         </nav>
+        <div id="permissionReminder" role="status" hidden>
+          <p>
+            Before desktop tasks, enable Accessibility and Screen Recording for
+            AnyDive in System Settings. This reminder appears once.
+          </p>
+          <button type="button" id="permissionReminderOpen">
+            Configure permissions ↗
+          </button>
+          <button type="button" id="permissionReminderDismiss">Later</button>
+        </div>
         <section id="guidePage" hidden aria-labelledby="guideTitle">
           <button type="button" id="guideBack">‹ Back</button>
           <h2 id="guideTitle" tabindex="-1">What would you like to use?</h2>
@@ -162,7 +190,16 @@
             </button>
           </div>
         </section>
-        <section id="connectionPage">
+        <section
+          id="connectionPage"
+          class="settingsGroup"
+          aria-labelledby="connectionTitle"
+        >
+          <h2 id="connectionTitle">Core model</h2>
+          <p class="sectionIntro">
+            Choose the model that understands and carries out commands. Speech
+            input and output have their own settings below.
+          </p>
           <div class="row providerHeading">
             <label for="provider">Provider</label>
             <button type="button" id="chooseSetup">Help me choose</button>
@@ -186,42 +223,6 @@
             <span id="account" role="status"></span
             ><button id="login" type="button" hidden>Sign in ↗</button>
           </div>
-          <div id="chatVoice" hidden>
-            <label class="row"
-              >Use local Whisper for voice<input
-                type="checkbox"
-                id="localVoice"
-                aria-describedby="chatVoiceDetail"
-            /></label>
-            <p id="chatVoiceDetail">
-              Run simple commands like “scroll down” on this computer. Other
-              requests send text and a screenshot to ChatGPT. Requires a local
-              Whisper server.
-            </p>
-          </div>
-          <div id="cloudVoice" hidden>
-            <label class="row"
-              ><span id="cloudLabel">OpenAI realtime voice</span
-              ><input
-                type="checkbox"
-                id="realtimeSpeech"
-                aria-describedby="cloudDetail"
-            /></label>
-            <p id="cloudDetail"></p>
-            <div id="speechModelRow" hidden>
-              <label for="speechModel">Speech input model</label>
-              <select
-                id="speechModel"
-                aria-describedby="speechModelDetail"
-              ></select>
-              <p id="speechModelDetail"></p>
-              <label class="row"
-                ><span>Read replies aloud on this device</span
-                ><input type="checkbox" id="speakReplies"
-              /></label>
-              <p>Speak to interrupt. Headphones help prevent feedback.</p>
-            </div>
-          </div>
           <div id="localPanel" hidden>
             <div class="row">
               <span id="localState" role="status"></span>
@@ -242,19 +243,44 @@
             <p id="baseHint" role="status"></p>
           </div>
           <div id="api" hidden>
+            <label for="keyProfile">Saved keys</label>
+            <select id="keyProfile" aria-describedby="keyProfileHint"></select>
             <div class="row">
-              <label for="key" id="keyLabel">OpenAI API key</label>
-              <button type="button" id="getKey" hidden>Get a key ↗</button>
+              <button type="button" id="addKey">Add key</button>
+              <button type="button" id="editKey" hidden>Edit key</button>
+              <button type="button" id="remove" hidden>Remove this key</button>
             </div>
-            <div class="row">
+            <p id="keyProfileHint">
+              Keys belong to this service. Each model remembers its last saved
+              key.
+            </p>
+            <div id="keyEditor" hidden>
+              <label for="keyName">Key name</label>
               <input
-                id="key"
-                type="password"
+                id="keyName"
+                maxlength="80"
                 autocomplete="off"
-                spellcheck="false"
-                placeholder="sk-…"
-              /><button type="button" id="remove">Remove</button>
+                placeholder="Optional · named automatically"
+              />
+              <div class="row">
+                <label for="key" id="keyLabel">OpenAI API key</label>
+                <button type="button" id="getKey" hidden>Get a key ↗</button>
+              </div>
+              <div class="row">
+                <input
+                  id="key"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-…"
+                />
+              </div>
+              <button type="button" id="cancelKey">Cancel editing</button>
             </div>
+            <p id="keyStatus" role="status"></p>
+            <button type="button" id="checkKey" hidden>
+              Recheck saved key
+            </button>
           </div>
           <div class="row modelLabel">
             <label id="modelLabel" for="modelList">Model</label
@@ -284,8 +310,199 @@
           </div>
           <p id="notice"></p>
           <p id="fallback" hidden></p>
+          <div class="sectionActions" id="connectionActions" hidden>
+            <button type="button" class="primary" id="saveConnection">
+              Save model settings
+            </button>
+            <p id="connectionStatus" role="status"></p>
+          </div>
+        </section>
+        <section
+          id="voicePage"
+          class="settingsGroup"
+          hidden
+          aria-labelledby="voiceTitle"
+        >
+          <h2 id="voiceTitle">Speech input and output</h2>
+          <p class="sectionIntro">
+            Mac speech uses the system recognizer and voice. Model service voice
+            keeps the existing provider's speech capabilities.
+          </p>
+          <label for="voiceSource">Speech source</label>
+          <select id="voiceSource">
+            <option value="macos">Mac built-in speech</option>
+            <option value="system">Current system input method</option>
+            <option value="wechat">WeChat Input</option>
+            <option value="sogou">Sogou Input</option>
+            <option value="provider">Model service voice</option>
+            <optgroup label="More input methods">
+              <option value="windows">Windows voice typing</option>
+              <option value="iflytek">iFlytek Input</option>
+              <option value="baidu">Baidu Input</option>
+              <option value="typeless">Typeless</option>
+            </optgroup>
+          </select>
+          <input type="hidden" id="voiceInput" />
+          <input type="hidden" id="inputMethod" />
+          <p id="voiceInputDetail"></p>
+          <div id="macSpeechRow" hidden>
+            <label for="macSpeechLanguage">Recognition language</label>
+            <select id="macSpeechLanguage">
+              <option value="zh-CN">中文（普通话）</option>
+              <option value="zh-TW">中文（繁體）</option>
+              <option value="zh-HK">粤语</option>
+              <option value="en-US">English</option>
+              <option value="auto">Use Mac system language</option>
+            </select>
+            <p id="macSpeechState" role="status"></p>
+            <label class="row"
+              ><span>Allow Apple online recognition</span
+              ><input id="macSpeechOnline" type="checkbox"
+            /></label>
+            <p>
+              Off: recognize on this Mac only. On: Apple may use its online
+              service. Chinese is selected by default in the Chinese interface.
+            </p>
+          </div>
+          <div id="inputMethodRow" hidden>
+            <p id="inputMethodDetail"></p>
+            <details class="advancedSettings">
+              <summary>Input method options</summary>
+              <label class="row" id="inputMethodSwitchRow">
+                Switch to this input method automatically on macOS
+                <input type="checkbox" id="inputMethodSwitch" checked />
+              </label>
+              <label class="row">
+                Review text before sending
+                <input type="checkbox" id="inputMethodReview" />
+              </label>
+              <p>
+                Saved separately for each input method. Pasted or manually
+                edited text always waits for Send. Captions depend on what the
+                input method writes into this field.
+              </p>
+            </details>
+          </div>
+          <details id="voiceShortcutRow" class="advancedSettings" hidden>
+            <summary>Input method voice shortcut (optional)</summary>
+            <label for="voiceShortcut">Voice shortcut (optional)</label>
+            <input
+              id="voiceShortcut"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="50"
+              placeholder="Ctrl+Shift+S or F2"
+            />
+            <p>
+              Enter the shortcut configured in your system or input method. The
+              mic button sends it after focusing this field. For a double
+              Fn/Globe press, use your keyboard. Leave blank for manual
+              activation.
+            </p>
+          </details>
+          <div id="chatVoice" hidden>
+            <label class="row"
+              >Use local Whisper for voice<input
+                type="checkbox"
+                id="localVoice"
+                aria-describedby="chatVoiceDetail"
+            /></label>
+            <p id="chatVoiceDetail">
+              Run simple commands like “scroll down” on this computer. Other
+              requests send text and a screenshot to ChatGPT. Requires a local
+              Whisper server.
+            </p>
+          </div>
+          <div id="cloudVoice" hidden>
+            <label class="row"
+              ><span id="cloudLabel">OpenAI realtime voice</span
+              ><input
+                type="checkbox"
+                id="realtimeSpeech"
+                aria-describedby="cloudDetail"
+            /></label>
+            <p id="cloudDetail"></p>
+            <div id="speechModelRow" hidden>
+              <label for="speechModel">Speech input model</label>
+              <select
+                id="speechModel"
+                aria-describedby="speechModelDetail"
+              ></select>
+              <p id="speechModelDetail"></p>
+            </div>
+          </div>
+          <div id="voiceOptions">
+            <label class="row"
+              >Listen automatically on launch<input
+                type="checkbox"
+                id="autoListen"
+            /></label>
+            <p id="voiceNote"></p>
+          </div>
+          <div id="voiceOutputRow">
+            <h3>Voice output</h3>
+            <label class="row" id="speakResultsRow"
+              ><span>Read task results aloud</span
+              ><input type="checkbox" id="speakReplies"
+            /></label>
+            <label class="row" id="speakQuestionsRow" hidden
+              ><span>Read answers and questions aloud</span
+              ><input type="checkbox" id="speakQuestions" checked
+            /></label>
+            <p id="voiceQuestionNote">
+              Answers to your questions and model follow-up questions are shown
+              and read aloud. Action completion stays on screen. Voice input
+              keeps listening until you stop it.
+            </p>
+            <div id="voiceOutputOptions" hidden>
+              <input type="hidden" id="voiceOutput" value="system" />
+              <p>
+                Mac system voice · Automatically matches Chinese or English
+                replies
+              </p>
+              <label class="row" for="speechRate"
+                >Reading speed<select id="speechRate">
+                  <option value="0.75">0.75×</option>
+                  <option value="1">1×</option>
+                  <option value="1.25">1.25×</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="1.75">1.75×</option>
+                  <option value="2">2×</option>
+                </select></label
+              >
+              <p>
+                With Apple voice input active, speak to interrupt a question and
+                answer. If echo cancellation is unavailable, listening resumes
+                after playback.
+              </p>
+            </div>
+          </div>
+          <div id="voiceTestPanel" class="voiceTestPanel">
+            <button type="button" id="testVoice">Test speech</button>
+            <p id="voiceTestStatus" role="status">
+              Try speaking here. This test shows captions and never runs
+              commands.
+            </p>
+            <input
+              id="voiceTestInput"
+              hidden
+              placeholder="Speak after starting your input method"
+              autocomplete="off"
+            />
+            <p id="voiceTestCaption" dir="auto" aria-live="polite"></p>
+          </div>
+          <div class="sectionActions" id="voiceActions" hidden>
+            <button type="button" class="primary" id="saveVoiceSection">
+              Save voice settings
+            </button>
+            <p id="voiceStatus" role="status"></p>
+          </div>
         </section>
         <section id="permissionPage" hidden>
+          <p id="permissionKeyStatus" role="status" hidden></p>
+          <p id="connectionSaved" role="status" hidden>
+            Connection saved. You can restart and finish permissions later.
+          </p>
           <p id="intro">
             Check access on this device. These tests keep the screen and
             microphone samples on your computer.
@@ -318,16 +535,26 @@
             <button type="button" id="refreshAccess">Recheck</button>
           </div>
           <button type="button" id="checkAll">Check all permissions</button>
-          <div id="voiceOptions">
-            <label class="row"
-              >Listen automatically on launch<input
-                type="checkbox"
-                id="autoListen"
-            /></label>
-            <p id="voiceNote"></p>
-          </div>
         </section>
         <section id="optionsPage" hidden>
+          <p id="appVersion"></p>
+          <label for="voiceHotkey">AnyDive voice shortcut</label>
+          <input
+            id="voiceHotkey"
+            readonly
+            aria-describedby="voiceHotkeyHint voiceHotkeyState"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="50"
+            placeholder="Ctrl+Alt+Space"
+          />
+          <p id="voiceHotkeyHint">
+            Click the field and press a shortcut. Save to apply. Backspace
+            clears it; Escape cancels recording. Opens AnyDive and starts the
+            selected voice input from any app.
+          </p>
+          <p id="voiceHotkeyState" role="status"></p>
+
           <label class="row" for="interfaceLanguage"
             >Interface language<select id="interfaceLanguage">
               <option value="en" lang="en">English</option>
@@ -362,7 +589,6 @@
             Autonomous and Smart ignore brief pointer bumps. Large or sustained
             movements, clicks and typing pause the task.
           </p>
-          <p id="appVersion"></p>
           <div id="controlOptions">
             <label class="row" for="shareControls"
               >Share control names with the model<input
@@ -451,6 +677,7 @@
           </details>
         </section>
         <p role="alert" hidden id="setupError"></p>
+        <p role="status" id="setupStatus"></p>
         <footer id="settingsActions">
           <button type="button" id="secondary">Skip for now</button
           ><button class="primary" id="save">Continue</button>
@@ -458,11 +685,15 @@
       </form>
     </main>
     <script src="i18n.js"></script>
+    <script src="voice-input.js"></script>
+    <script src="voice-playback.js"></script>
     <script src="bar.js"></script>
     <script src="gateway-url.js"></script>
+    <script src="key-selection.js"></script>
     <script src="windows/trace-view.js"></script>
     <script src="windows/bar.js"></script>
     <script src="setup.js"></script>
     <script src="setup-guide.js"></script>
+    <script src="window-drag.js"></script>
   </body>
 </html>

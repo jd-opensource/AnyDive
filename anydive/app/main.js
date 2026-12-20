@@ -17,17 +17,52 @@ const {
   Menu,
   Tray,
 } = require("electron");
+const narrationPlayback =
+  new (require("./narration-playback").NarrationPlayback)((value) =>
+    ui("speechAudio", value),
+  );
 const narrator = new (require("./narrator").Narrator)(
   undefined,
   process.platform,
+  (audio, signal) => narrationPlayback.play(audio, signal),
 );
+const speechContext = new (require("./speech-context").SpeechContext)({
+  romanize(text) {
+    if (!mac) return [];
+    try {
+      return require("./mac-speech").macSpeechRomanize?.(text) || [];
+    } catch {
+      return [];
+    }
+  },
+});
+function rememberSpeechTerms(text) {
+  if (!mac) return;
+  const terms = speechContext.add(text);
+  dictation?.speech?.setContext?.(terms);
+}
 const fs = require("node:fs");
+const {
+  voiceInput,
+  migrateVoicePreferences,
+  inputMethod,
+  inputMethodName,
+  inputMethodReview,
+  inputMethodReviews,
+  voiceShortcuts,
+  voiceShortcut,
+  dictationShortcut,
+} = require("./voice-input");
+const { VoiceHotkey } = require("./voice-hotkey");
+const { saveVoiceSettings, macSpeechLanguage } = require("./voice-settings");
 const path = require("node:path");
 const { applyEnvironment, useExistingStorage } = require("./compatibility");
 applyEnvironment(process.env);
 useExistingStorage(app);
+let macWindow;
 const { installed, refresh, launch } = require("./applications");
 const { createText } = require("./documents");
+const { openWebsite } = require("./web-address");
 const { screenFrame } = require("./screen-frame");
 const { setTimeout: delay } = require("node:timers/promises");
 const {
@@ -62,8 +97,11 @@ const {
   modelSettings,
   credentials,
   readKey,
+  keyForCheck,
+  encryptedKey,
   visionKeys,
   saveConfig,
+  savePermissionKey,
   codexModels,
   liveModels,
   defaults,
@@ -72,6 +110,7 @@ const {
   permissions,
   requestMicrophone,
   requestMacDesktop,
+  needsPermissionReminder,
 } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
 const { Visibility, watchActiveWindow } = require("./visibility");
@@ -88,10 +127,12 @@ const {
   pointerMode,
   usesSmartMovement,
   Reobserve,
+  Takeover,
   actionGuard,
   inputReason,
   clickPause,
   watchClicks,
+  watchPhysicalMotion,
   movementPause,
   watchMovement,
   alignWindowsPointer,
@@ -185,14 +226,22 @@ let bar,
   idleTimer,
   clearMarks,
   stopActiveWatch;
-let config = {},
+let config = { interfaceLanguage: "zh-Hans" },
   configPath,
-  shortcut;
+  shortcut,
+  preparedDictation,
+  listeningDictation,
+  nativeVoiceStart;
 const ui = (name, data) =>
   bar && !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
+let voiceHotkeyError = "";
+const voiceHotkey = new VoiceHotkey(globalShortcut, () => {
+  if (reviewing()) return;
+  show();
+  ui("dictate");
+});
 const primary = () => screen.getPrimaryDisplay();
-let sessionKey = "";
 const officialOpenAI = () =>
   provider() === "custom" && config.customBaseUrl === openAIBase;
 const keys = visionKeys(safeStorage);
@@ -301,10 +350,7 @@ if (windows) {
     return scope.select(id);
   });
 }
-const apiKey = () =>
-  provider() === "deepseek"
-    ? process.env.DEEPSEEK_API_KEY || sessionKey
-    : readKey(provider(), config, safeStorage);
+const apiKey = () => readKey(provider(), config, safeStorage);
 const guard = new Guard({
   access: platformAccess(),
   bounds: () => {
@@ -380,16 +426,27 @@ function settings() {
     defaults,
     models: modelSettings(config),
     liveModels,
-    credentials: {
-      ...credentials(config),
-      deepseek: {
-        env: process.env.DEEPSEEK_API_KEY ? "DEEPSEEK_API_KEY" : null,
-        saved: !!sessionKey,
-      },
-    },
+    credentials: credentials(config),
     speechModels,
     ...speech,
+    voiceInput: voiceInput(config.voiceInput, process.platform),
+    macSpeechOnline: config.macSpeechOnline === true,
+    macSpeechLanguage: macSpeechLanguage(config),
+    inputMethod: inputMethod(config.inputMethod),
+    inputMethodSwitch: config.inputMethodSwitch !== false,
+    inputMethodReviews: inputMethodReviews(
+      config.inputMethodReviews?.[process.platform],
+    ),
+    voiceShortcuts: voiceShortcuts(
+      config.voiceShortcuts?.[process.platform],
+      process.platform,
+    ),
+    voiceHotkey: config.voiceHotkey ?? "ctrl+alt+space",
+    voiceHotkeyError,
     speakReplies: config.speakReplies === true,
+    speakQuestions: config.speakQuestions !== false,
+    speechRate: require("./mac-narration").speechRate(config.speechRate),
+    voiceOutput: "system",
     customBaseUrl: config.customBaseUrl || "",
     language: languageCode(config.language),
     languages: languageCatalog(),
@@ -400,13 +457,20 @@ function settings() {
     speed: config.speed || "",
     shortcut,
     autoListen:
-      !!config.autoListen && !(speechSource(config) && speech.realtimeSpeech),
+      voiceInput(config.voiceInput, process.platform) === "provider" &&
+      !!config.autoListen &&
+      !(speechSource(config) && speech.realtimeSpeech),
     localVoice: !!config.localVoice,
     onboarded: !!config.onboarded,
     platform: process.platform,
     hypr: !!driver.hypr,
     permissions: permissionState(),
     startupAccess,
+    permissionReminder: needsPermissionReminder(
+      config,
+      process.platform,
+      permissionState(),
+    ),
   };
 }
 ipcMain.handle("gatewayModels", async (_, id) => {
@@ -450,7 +514,8 @@ ipcMain.handle("permissions", async (event, action) => {
   if (action === "mic" && process.platform === "win32")
     shell.openExternal("ms-settings:privacy-microphone");
   if (action === "help" && linux) openGuide("linux.md");
-  return permissionState();
+  const state = permissionState();
+  return state;
 });
 ipcMain.handle("testScreen", async () => {
   if (driver.hypr) {
@@ -465,9 +530,11 @@ const layout = new BarBounds();
 let showingSettings = false,
   barMode;
 function position(height) {
-  bar.setBounds(
-    layout.place(primary().workArea, null, height, showingSettings, barMode),
-  );
+  const bounds = layout.last ? bar.getBounds() : null;
+  const area = bounds
+    ? screen.getDisplayMatching(bounds).workArea
+    : primary().workArea;
+  bar.setBounds(layout.place(area, bounds, height, showingSettings, barMode));
 }
 function show() {
   if (!bar || bar.isDestroyed()) return;
@@ -477,7 +544,10 @@ function show() {
     live.interrupt();
     finish(tr("Paused · Add instructions or resume"));
   }
-  if (!bar.isFocused()) previous = driver.active?.();
+  if (!bar.isFocused()) {
+    const active = driver.active?.();
+    if (!mac || active) previous = active;
+  }
   bar.show();
   bar.focus();
   ui("focus");
@@ -494,7 +564,18 @@ async function release() {
     return;
   }
   bar.blur();
-  if (!scoped() && previous) driver.focus?.(previous);
+  if (!scoped() && previous) {
+    driver.focus?.(previous);
+    if (mac) {
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (driver.active() === previous) return;
+        await delay(25);
+      }
+      throw Error(
+        tr("Could not return to the target app. Select it and try again."),
+      );
+    }
+  }
   if (windows) clearStaleBarFocus();
 }
 function clearStaleBarFocus() {
@@ -514,14 +595,14 @@ function watchEscape() {
     globalShortcut.register("Escape", () => {
       const now = Date.now();
       if (now - escapeTime < 1000) {
-        stop();
+        stop("");
         bar.hide();
       } else {
         if (live?.pilot || dictation) {
           dictation?.invalidate();
-          live.interrupt();
+          live?.interrupt();
           finish(tr("Paused · Esc again to close"));
-        } else stop();
+        } else stop("");
         watchEscape();
         clearTimeout(escapeTimer);
         escapeTimer = setTimeout(() => {
@@ -532,8 +613,86 @@ function watchEscape() {
       escapeTime = now;
     });
 }
-function cancel() {
+const questions = new (require("./questions").Questions)((value, state) => {
+  ui(
+    "question",
+    value ? { ...value, voiceReply: !(voice && !dictation) } : null,
+  );
+});
+async function askUser(value, signal) {
+  rememberSpeechTerms(require("./questions").spoken(value));
+  guard.reset();
+  const answer = questions.ask(value, signal);
+  finish("");
+  clearTimeout(idleTimer);
+  watchEscape();
+  if (config.speakQuestions !== false)
+    readReply(require("./questions").spoken(value));
+  return answer;
+}
+let speechQuietUntil = 0,
+  readingSequence = 0;
+function readReply(message, answer = false) {
+  const pendingQuestion = questions.pending;
+  if (!pendingQuestion && !answer) return;
+  if (dictation?.active || dictation?.committed || dictation?.pending) {
+    stopReading();
+    return;
+  }
+  // Keep the capture preroll and in-flight VAD frames: the user may already
+  // be starting an answer while the first sentence is being synthesized.
+  const reading = ++readingSequence;
+  const expectedEpoch = epoch;
+  ui("narrating", true);
+  void Promise.resolve()
+    .then(() => {
+      if (
+        reading !== readingSequence ||
+        expectedEpoch !== epoch ||
+        questions.pending !== pendingQuestion
+      ) {
+        return;
+      }
+      const rate = require("./mac-narration").speechRate(config.speechRate);
+      haltReading();
+      return narrator.say(message, rate, {
+        language: macSpeechLanguage(config),
+      });
+    })
+    .catch((error) => {
+      if (reading !== readingSequence) return;
+      const missing = error?.code === "SPEECH_VOICE_MISSING";
+      const note = missing
+        ? /^zh(?:-|$)/.test(error.locale)
+          ? "No Chinese system voice is installed. Add a Chinese voice in the speech settings under System Settings → Accessibility, then try again."
+          : "No matching system voice is installed. Add a voice for this language in the speech settings under System Settings → Accessibility, then try again."
+        : "Could not read the reply aloud. You can read it on screen.";
+      status(`${message}\n\n${tr(note)}`);
+    })
+    .finally(() => {
+      if (reading !== readingSequence) return;
+      if (narrator.directOutput) speechQuietUntil = performance.now() + 350;
+      ui("narrating", false);
+    });
+}
+function haltReading() {
+  const playing =
+    narrator.blocksMicrophone || narrationPlayback.blocksMicrophone;
   narrator.stop();
+  narrationPlayback.stop();
+  if (playing) speechQuietUntil = performance.now() + 350;
+}
+function stopReading() {
+  readingSequence++;
+  haltReading();
+  ui("narrating", false);
+}
+function cancel() {
+  cancelInputHold();
+  questions.cancel();
+  stopReading();
+  preparedDictation = undefined;
+  listeningDictation = undefined;
   guard.reset();
   disarm();
   epoch++;
@@ -560,6 +719,26 @@ function stop(message = "") {
   ui("reset");
   status(message);
 }
+function endTask(message) {
+  // Apple capture has its own lifetime. Finishing a model turn must not
+  // discard the microphone or any next sentence that is already arriving.
+  if (
+    !mac ||
+    !voice ||
+    voiceInput(config.voiceInput, process.platform) !== "macos" ||
+    !dictation ||
+    dictation.closed
+  )
+    return stop(message);
+  const previousClient = live;
+  live = null;
+  cancel();
+  previousClient?.close();
+  keys.clear();
+  shortcuts.reset();
+  finish(message);
+  watchEscape();
+}
 function updateTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(
@@ -576,18 +755,20 @@ function updateTrayMenu() {
             },
           ]
         : []),
-      { label: tr("Stop"), click: () => stop() },
+      { label: tr("Stop"), click: () => stop("") },
       { type: "separator" },
       { label: tr("Quit AnyDive"), click: () => app.quit() },
     ]),
   );
 }
 function listeningTip() {
-  return liveModels[provider()] || provider() === "minicpm"
+  return voiceInput(config.voiceInput, process.platform) === "provider" &&
+    (liveModels[provider()] || provider() === "minicpm")
     ? tr("AnyDive · Sharing screen and microphone")
     : tr("AnyDive · Listening");
 }
 function finish(message) {
+  cancelInputHold();
   if (guard.unverified)
     message = tr("No visible change. Check the result before continuing.");
   guard.reset();
@@ -610,7 +791,56 @@ function finish(message) {
 const cursor = () =>
   driver.hypr ? driver.cursor() : screen.getCursorScreenPoint();
 const takeover = () => inputReason(driver, !autonomous() && bar.isFocused());
-let monitor, waitingInput;
+let monitor, waitingInput, inputHold;
+function cancelInputHold() {
+  const held = inputHold;
+  inputHold = null;
+  held?.controller.abort();
+}
+function holdForInput(reason, signal) {
+  if (inputHold) return inputHold.promise;
+  const token = epoch;
+  const controller = new AbortController();
+  const combined = signal
+    ? AbortSignal.any([signal, controller.signal])
+    : controller.signal;
+  const held = (inputHold = { controller });
+  displayRevision++;
+  disarm();
+  busy = false;
+  ui("busy", false);
+  status(tr("Paused for your input · Continuing after the pointer settles"));
+  held.promise = require("./input-idle")
+    .waitForInputIdle({
+      signal: combined,
+      sample: async () => ({
+        point: await cursor(),
+        activity: driver.inputActivity?.() ?? driver.clickCount?.() ?? 0,
+        held:
+          driver.inputHeld?.() || driver.typing?.() || driver.physicalClick?.(),
+        blocked:
+          showingSettings ||
+          bar.isFocused() ||
+          reviewing() ||
+          !!questions.pending ||
+          !!dictation?.pending,
+      }),
+    })
+    .then(() => {
+      combined.throwIfAborted();
+      if (token !== epoch) throw Error("Cancelled");
+      if (inputHold !== held) throw Error("Cancelled");
+      inputHold = null;
+      displayRevision++;
+      busy = true;
+      ui("busy", true);
+      status(tr("Continuing · Checking the current screen"));
+    })
+    .finally(() => {
+      if (inputHold === held) inputHold = null;
+    });
+  return held.promise;
+}
 function disarm() {
   clearInterval(monitor);
   monitor = null;
@@ -620,11 +850,13 @@ function disarm() {
 }
 function arm() {
   disarm();
+  if (inputHold) return;
   const mode = pointerMode(config.pointerMode);
   const moved = watchMovement(mode);
   // Carry the same click baseline into execution, even if the reply
   // arrives before the first timer tick.
   const clicks = watchClicks(driver);
+  const physicalMotion = mac ? watchPhysicalMotion(driver) : undefined;
   waitingInput = {
     motion: usesSmartMovement(mode) ? moved : undefined,
     clicks,
@@ -659,8 +891,18 @@ function arm() {
       const reason =
         (clicks?.changed() && clickPause) ||
         (performance.now() - armed >= 40 && takeover()) ||
-        (moved(current) && movementPause);
+        (moved(current) &&
+          (!physicalMotion || physicalMotion.changed()) &&
+          movementPause);
       if (reason) {
+        if (mac && visualInput() && !previewing()) {
+          const heldEpoch = epoch;
+          void holdForInput(reason).catch((error) => {
+            if (heldEpoch === epoch && error.name !== "AbortError")
+              endTask(error.message);
+          });
+          return;
+        }
         dictation?.invalidate();
         live?.interrupt();
         finish(tr(reason));
@@ -808,12 +1050,16 @@ async function act(
   fromProvider = false,
   metrics,
   revision,
+  progressRecord,
 ) {
   if (executing === epoch || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
-  const progress = { completed: 0 };
+  const progress = progressRecord || { completed: 0 };
+  if (metrics) metrics.execution = progress;
   try {
+    if (inputHold) await inputHold.promise;
+    if (token !== epoch) throw Error("Cancelled");
     if (revision !== undefined && revision !== displayRevision)
       throw new Reobserve();
     if (scoped()) validateScope(steps);
@@ -825,7 +1071,7 @@ async function act(
       tr,
     });
     if (batch.marks) {
-      if (fromProvider) stop(batch.message);
+      if (fromProvider) endTask(batch.message);
       for (const marker of batch.marks) mark(marker);
       return batch.message;
     }
@@ -850,8 +1096,37 @@ async function act(
       await release();
       if (token !== epoch) throw Error("Cancelled");
     }
-    return await execute(steps, batch.direct, metrics, revision, progress);
+    const result = await execute(
+      steps,
+      batch.direct,
+      metrics,
+      revision,
+      progress,
+    );
+    return result;
   } catch (error) {
+    if (
+      mac &&
+      fromProvider &&
+      visualInput() &&
+      !previewing() &&
+      error instanceof Takeover &&
+      token === epoch
+    ) {
+      await holdForInput(error.message);
+      if (token !== epoch) throw Error("Cancelled");
+      return JSON.stringify({
+        interrupted: true,
+        completed: progress.completed,
+        uncertainStep:
+          progress.completed > progress.current
+            ? null
+            : (progress.current ?? null),
+        charactersEnteredInCurrentStep: progress.partial || 0,
+        instruction:
+          "The user temporarily took control. Remaining steps were skipped. Inspect a fresh screenshot and continue the original task from completed actions. Do not replay completed input; ask the user if an interrupted action's effect is unclear.",
+      });
+    }
     if (error instanceof Reobserve && revision !== undefined && token === epoch)
       return (
         error.message +
@@ -888,6 +1163,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
     mode,
     motion,
     clicks,
+    physicalMotion: mac ? watchPhysicalMotion(driver) : undefined,
     point: cursor,
     move,
     alignPhysical: windows
@@ -921,6 +1197,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
   };
   for (const [index, step] of steps.entries()) {
     progress.completed = index;
+    progress.current = index;
     progress.partial = 0;
     let s = step;
     const a = s.action;
@@ -928,7 +1205,17 @@ async function execute(steps, localOnly, metrics, revision, progress) {
     if (revision !== undefined && revision !== displayRevision)
       throw new Reobserve();
     const pointerInput = a.includes("click") || a === "scroll";
-    if (!["label", "line", "box", "open", "create_text", "record"].includes(a))
+    if (
+      ![
+        "label",
+        "line",
+        "box",
+        "open",
+        "open_url",
+        "create_text",
+        "record",
+      ].includes(a)
+    )
       await check();
     status(tr(a.replaceAll("_", " ") + "…"));
     if (windows) ui("action", a);
@@ -961,6 +1248,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (before.pressed) {
+      progress.completed = index + 1;
       await delay(55);
       await verify();
       if (guard.unverified) break;
@@ -968,6 +1256,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
     }
     if (["label", "box", "line"].includes(a)) {
       mark(s);
+      progress.completed = index + 1;
       continue;
     }
     if (a === "copy_region") {
@@ -982,6 +1271,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
         },
       );
       await clipboard.write([new ClipboardItem({ "image/png": image })]);
+      progress.completed = index + 1;
       result = localOnly ? tr("Screenshot copied") : "Screenshot copied";
       continue;
     }
@@ -993,6 +1283,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
         "AnyDive-" + Date.now() + ".webm",
       );
       await fs.promises.writeFile(file, Buffer.from(data));
+      progress.completed = index + 1;
       result = localOnly
         ? tr("Saved {file}", { file })
         : "Saved " + path.basename(file);
@@ -1000,6 +1291,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
     }
     if (a === "create_text") {
       document = await createText(app.getPath("userData"), s.text);
+      progress.completed = index + 1;
       result = [
         result,
         tr("Saved {file}", {
@@ -1010,8 +1302,10 @@ async function execute(steps, localOnly, metrics, revision, progress) {
         .join("\n");
       continue;
     }
-    if (a === "open") {
-      await openProgram(s.text, s.document ? document : undefined);
+    if (a === "open" || a === "open_url") {
+      if (a === "open_url") await openWebsite(s.text, shell);
+      else await openProgram(s.text, s.document ? document : undefined);
+      progress.completed = index + 1;
       if (token !== epoch) throw Error("Cancelled");
       if (
         !localOnly &&
@@ -1019,7 +1313,16 @@ async function execute(steps, localOnly, metrics, revision, progress) {
           (index + 1 < steps.length && steps[index + 1].action !== "open"))
       )
         await delay(220);
-      result = [result, tr("Requested open") + " · " + s.text]
+      result = [
+        result,
+        tr(
+          a === "open_url"
+            ? "Requested website open in the default browser"
+            : "Requested open",
+        ) +
+          " · " +
+          s.text,
+      ]
         .filter(Boolean)
         .join("\n");
       await verify();
@@ -1028,6 +1331,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
     }
     if (a === "wait") {
       await wait(400);
+      progress.completed = index + 1;
       continue;
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
@@ -1214,7 +1518,9 @@ function pilotEnvironment(prepare) {
       : new Capture({ screen, capturer: desktopCapturer }),
     preview: previewing,
     disarm,
+    ...(mac ? { waitForInputResume: holdForInput } : {}),
     async prepare() {
+      if (inputHold) await inputHold.promise;
       if (mac && permissionState().screen !== "ready")
         throw Error("Allow screen recording for AnyDive in System Settings.");
       await prepare();
@@ -1270,7 +1576,7 @@ function connect(preparedKey) {
   const mode = provider();
   const key = preparedKey ?? apiKey();
   if (mode === "deepseek" && !key)
-    throw Error(tr("Enter a DeepSeek key in Settings for this session."));
+    throw Error(tr("Enter a DeepSeek key in Settings."));
   if (mode === "vercel" && !key)
     throw Error(tr("Add your Vercel AI Gateway API key in Settings."));
   if (mode === "openrouter" && !key)
@@ -1334,6 +1640,7 @@ function connect(preparedKey) {
         }
       : {}),
     translate: tr,
+    ...(mac ? { askUser } : {}),
     autonomous,
     changeGate: () => new ChangeGate(sample),
     prepare,
@@ -1366,7 +1673,7 @@ function connect(preparedKey) {
         : guard.observe(frame, share && config.shareControls === true);
     },
     point: (text) => guard.point(text, config.language),
-    act: (steps, localOnly, metrics) => {
+    act: (steps, localOnly, metrics, progress) => {
       if (live !== client) throw Error("Cancelled");
       return act(
         steps,
@@ -1374,23 +1681,30 @@ function connect(preparedKey) {
         Client !== DeepSeek,
         Client === DeepSeek ? metrics : undefined,
         frameRevision,
+        progress,
       );
     },
-    done(message) {
+    done(message, details) {
       if (client !== live) return;
+      rememberSpeechTerms(message);
       finish(message);
+      if (mac && details?.kind === "answer" && config.speakQuestions !== false)
+        readReply(message, true);
       if (
+        !mac &&
+        config.speakReplies === true &&
         voice &&
         dictation &&
-        config.speakReplies === true &&
-        !dictation.active &&
-        !dictation.committed
-      )
-        narrator.say(message);
+        !dictation?.active &&
+        !dictation?.committed
+      ) {
+        void narrator.say(message)?.catch(() => {});
+      }
     },
     preview: () => visibility?.restore(),
     error: (message) => {
-      stop(tr(redact(message, key)));
+      if (client !== live) return;
+      endTask(tr(redact(message, key)));
       if (
         mode === "chatgpt" &&
         /Sign in with ChatGPT|available ChatGPT vision model|Codex CLI/.test(
@@ -1400,6 +1714,7 @@ function connect(preparedKey) {
         ui("reconnect");
     },
     status: (text) => {
+      if (inputHold) return;
       busy = true;
       ui("busy", true);
       watchEscape();
@@ -1407,6 +1722,8 @@ function connect(preparedKey) {
     },
     frame: async (background = false) => {
       const token = epoch;
+      if (inputHold) await inputHold.promise;
+      if (token !== epoch) return "";
       if (background !== true) prepare();
       await settled;
       if (token !== epoch || reviewing()) return "";
@@ -1443,6 +1760,110 @@ ipcMain.handle("settings", () => {
   startupAccess = false;
   return current;
 });
+ipcMain.handle("permissionReminderSeen", (event) => {
+  checkBar(event);
+  if (config.desktopPermissionReminderShown) return;
+  const next = { ...config, desktopPermissionReminderShown: true };
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+});
+function persistKey(event, draft) {
+  checkBar(event);
+  const saved = savePermissionKey(config, draft, safeStorage);
+  fs.writeFileSync(configPath, JSON.stringify(saved.config), { mode: 0o600 });
+  config = saved.config;
+  keys.clear();
+  return { credentials: credentials(config), keyId: saved.keyId };
+}
+ipcMain.handle("savePermissionKey", persistKey);
+ipcMain.handle("saveKey", persistKey);
+let pendingKeyCheck;
+ipcMain.handle("checkKey", async (event, draft) => {
+  checkBar(event);
+  // A key check is a snapshot; it cannot alter the active connection. Serialize
+  // checks to avoid flooding services from repeated clicks.
+  const previous = pendingKeyCheck;
+  const pending = (async () => {
+    await previous;
+    checkBar(event);
+    const credential = keyForCheck(config, draft, safeStorage);
+    return require("./key-check").checkKey(credential);
+  })();
+  const settled = (pendingKeyCheck = pending.catch(() => {}));
+  try {
+    return await pending;
+  } finally {
+    if (pendingKeyCheck === settled) pendingKeyCheck = undefined;
+  }
+});
+ipcMain.handle("saveVoice", (event, prefs) => {
+  checkBar(event);
+  const next = saveVoiceSettings(config, prefs, safeStorage, process.platform);
+  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  config = next;
+  if (voice || busy || dictation || live || nativeVoiceStart) stop();
+  return settings();
+});
+ipcMain.handle("macSpeechInfo", (event, language) => {
+  checkBar(event);
+  if (!mac) throw Error("Apple Speech requires macOS.");
+  return require("./mac-speech").macSpeechInfo(language);
+});
+let hotkeyCaptureTimer;
+function endHotkeyCapture() {
+  clearTimeout(hotkeyCaptureTimer);
+  voiceHotkey.capture(false);
+}
+ipcMain.handle("captureVoiceHotkey", (event, enabled) => {
+  checkBar(event);
+  if (typeof enabled !== "boolean") throw Error("Invalid shortcut capture.");
+  clearTimeout(hotkeyCaptureTimer);
+  voiceHotkey.capture(enabled);
+  if (enabled)
+    hotkeyCaptureTimer = setTimeout(() => {
+      try {
+        endHotkeyCapture();
+      } catch (error) {
+        voiceHotkeyError = error.message;
+      }
+    }, 35000);
+});
+ipcMain.handle("saveGeneral", (event, prefs) => {
+  checkBar(event);
+  const next = {
+    ...config,
+    preferences: String(prefs.preferences ?? config.preferences ?? "").slice(
+      0,
+      3000,
+    ),
+    slow: prefs.slow === true,
+    shareControls: prefs.shareControls === true,
+    pilot: pilotOptions(prefs.pilot ?? config.pilot),
+    voiceHotkey: voiceShortcut(prefs.voiceHotkey ?? config.voiceHotkey),
+  };
+  if (
+    !mac &&
+    next.voiceHotkey &&
+    Object.values(next.voiceShortcuts?.[process.platform] || {}).includes(
+      next.voiceHotkey,
+    )
+  )
+    throw Error(
+      "Use different shortcuts for AnyDive and the input method to avoid triggering a loop.",
+    );
+  const previous = voiceHotkey.value;
+  clearTimeout(hotkeyCaptureTimer);
+  voiceHotkey.set(next.voiceHotkey);
+  try {
+    fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  } catch (error) {
+    voiceHotkey.set(previous);
+    throw error;
+  }
+  config = next;
+  voiceHotkeyError = "";
+  return settings();
+});
 ipcMain.handle("localModels", (_, id) => discover(id));
 ipcMain.handle("localSetup", () => localSetup());
 ipcMain.handle("localGuide", () => openGuide("local.md"));
@@ -1461,12 +1882,25 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://platform.openai.com/api-keys");
 });
 ipcMain.handle("save", (_, prefs) => {
-  const next = saveConfig(config, prefs, safeStorage);
+  const next = saveConfig(
+    config,
+    prefs,
+    safeStorage,
+    process.env,
+    process.platform,
+  );
   const previousVoice = configuredSpeech(config);
   next.speakReplies =
     typeof prefs.speakReplies === "boolean"
       ? prefs.speakReplies
       : config.speakReplies === true;
+  if (mac)
+    next.speakQuestions =
+      (prefs.speakQuestions ?? config.speakQuestions) !== false;
+  if (mac)
+    next.speechRate = require("./mac-narration").speechRate(
+      prefs.speechRate ?? config.speechRate,
+    );
   delete next.qwen;
   if (speechSource(next)) {
     next.realtimeSpeech = prefs.realtimeSpeech ?? previousVoice.realtimeSpeech;
@@ -1479,17 +1913,6 @@ ipcMain.handle("save", (_, prefs) => {
     if (config.qwen) next.speechModel = previousVoice.speechModel;
   }
   next.pilot = pilotOptions(prefs.pilot ?? config.pilot);
-  const nextKey =
-    prefs.provider === "deepseek"
-      ? prefs.key || (prefs.remove ? "" : sessionKey)
-      : "";
-  if (
-    prefs.provider === "deepseek" &&
-    !process.env.DEEPSEEK_API_KEY &&
-    !nextKey &&
-    !prefs.remove
-  )
-    throw Error(tr("Enter a DeepSeek key in Settings for this session."));
   if (prefs.provider === "openrouter") {
     const entry = routerList?.find((m) => m.id === prefs.model);
     next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
@@ -1498,21 +1921,27 @@ ipcMain.handle("save", (_, prefs) => {
   if (windows) delete next.autoVisionProvider;
   else if (
     next.provider !== provider() ||
-    nextKey !== sessionKey ||
+    encryptedKey(next.provider, next) !== encryptedKey(provider(), config) ||
     next.customBaseUrl !== config.customBaseUrl ||
-    next.customSecret !== config.customSecret ||
     (next.provider === "custom" &&
       (prefs.remove || next.models.custom !== config.models?.custom))
   ) {
     next.autoVisionProvider = null;
   }
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  const previousHotkey = voiceHotkey.value;
+  voiceHotkey.set(next.voiceHotkey);
+  try {
+    fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  } catch (error) {
+    voiceHotkey.set(previousHotkey);
+    throw error;
+  }
+  voiceHotkeyError = "";
   config = next;
   if (locale !== language(config.interfaceLanguage)) {
     locale = language(config.interfaceLanguage);
     updateTrayMenu();
   }
-  sessionKey = nextKey;
   stop();
   preloadKey();
   return settings();
@@ -1527,6 +1956,7 @@ ipcMain.on("resize", (event, height, settings, mode) => {
   )
     return;
   showingSettings = settings;
+  macWindow?.setSettings(settings);
   barMode = windows ? mode : undefined;
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
@@ -1534,15 +1964,340 @@ ipcMain.on("resize", (event, height, settings, mode) => {
   if (Object.keys(next).some((key) => next[key] !== bounds[key]))
     bar.setBounds(next);
 });
-ipcMain.on("stop", () => stop());
+ipcMain.on("windowDrag", (event, action, point) => {
+  if (
+    macWindow &&
+    bar &&
+    !bar.isDestroyed() &&
+    event.sender === bar.webContents &&
+    event.senderFrame === bar.webContents.mainFrame
+  )
+    macWindow.drag(action, point);
+});
+ipcMain.on("stopNarration", (event) => {
+  if (event.sender === bar?.webContents) {
+    stopReading();
+  }
+});
+ipcMain.on("narrationState", (event, value) => {
+  if (
+    event.sender !== bar?.webContents ||
+    event.senderFrame !== bar.webContents.mainFrame
+  )
+    return;
+  narrationPlayback.receive(value);
+});
+ipcMain.on("stop", (event) => {
+  if (event.sender !== bar?.webContents) return;
+  stop("");
+});
 ipcMain.on("hide", () => {
-  stop();
+  stop("");
   if (!bar.isDestroyed()) bar.hide();
 });
-ipcMain.on("audio", (_, bytes) => {
-  if (voice && !reviewing()) (dictation || live)?.audio(bytes);
+ipcMain.on("audio", (event, bytes) => {
+  if (event.sender !== bar?.webContents) return;
+  if (
+    mac &&
+    (narrator.blocksMicrophone ||
+      narrationPlayback.blocksMicrophone ||
+      performance.now() < speechQuietUntil ||
+      (questions.pending && !dictation))
+  )
+    return;
+  if (reviewing()) {
+    dictation?.invalidate();
+    return;
+  }
+  if (voice) {
+    (dictation || live)?.audio(bytes);
+  }
 });
-ipcMain.handle("voice", async (_, automatic = false) => {
+ipcMain.handle("dictation", (event, action, token, text) => {
+  if (
+    !bar ||
+    bar.isDestroyed() ||
+    event.sender !== bar.webContents ||
+    event.senderFrame !== bar.webContents.mainFrame ||
+    reviewing()
+  )
+    throw Error("Unavailable");
+  const mode = voiceInput(config.voiceInput, process.platform);
+  if (mode === "provider") throw Error("Choose a system voice input first.");
+  if (action === "cancel") {
+    if (token !== epoch) return false;
+    if (listeningDictation === token) listeningDictation = undefined;
+    if (preparedDictation === token) preparedDictation = undefined;
+    return true;
+  }
+  if (action === "commit") {
+    if (
+      mode !== "input-method" ||
+      inputMethodReview(
+        inputMethod(config.inputMethod),
+        config.inputMethodReviews?.[process.platform],
+      ) ||
+      token !== listeningDictation ||
+      token !== epoch ||
+      !bar.isFocused() ||
+      !bar.webContents.isFocused() ||
+      busy ||
+      voice ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      text.length > 8000
+    )
+      return false;
+    listeningDictation = undefined;
+    ui("caption", { text: text.trim(), final: true });
+    void submit(text.trim());
+    return true;
+  }
+  if (action === "prepare") {
+    dictation?.close();
+    dictation = null;
+    if (!questions.pending) {
+      live?.interrupt();
+      cancel();
+    } else stopReading();
+    voice = false;
+    ui("reset");
+    finish("");
+    if (questions.pending) clearTimeout(idleTimer);
+    clearTimeout(escapeTimer);
+    globalShortcut.unregister("Escape");
+    show();
+    preparedDictation = epoch;
+    return { mode, token: epoch };
+  }
+  if (
+    action !== "start" ||
+    token !== preparedDictation ||
+    token !== epoch ||
+    busy ||
+    voice ||
+    !bar.isFocused() ||
+    !bar.webContents.isFocused()
+  )
+    throw Error(
+      "Dictation was cancelled. Focus the command field and try again.",
+    );
+  preparedDictation = undefined;
+  if (mode === "input-method") listeningDictation = token;
+  if (mode === "macos") {
+    try {
+      if (require("./mac-dictation").startMacDictation()) return true;
+    } catch {
+      // An absent native menu can use the explicitly configured shortcut.
+    }
+  }
+  const trigger = () => {
+    if (
+      token !== epoch ||
+      (mode === "input-method" && listeningDictation !== token) ||
+      !bar.isFocused() ||
+      !bar.webContents.isFocused()
+    )
+      throw Error(
+        "Dictation was cancelled. Focus the command field and try again.",
+      );
+    const shortcut = dictationShortcut(config, process.platform);
+    if (!shortcut) return false;
+    if (shortcut === voiceHotkey.value)
+      throw Error(
+        "Use different shortcuts for AnyDive and the input method to avoid triggering a loop.",
+      );
+    if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
+      throw Error(
+        "Allow Accessibility before using a configured voice shortcut.",
+      );
+    return Promise.resolve(driver.press(shortcut)).then(() => true);
+  };
+  if (mac && mode === "input-method" && config.inputMethodSwitch !== false) {
+    const method = inputMethod(config.inputMethod);
+    const source = require("./mac-input-method").activateInputMethod(method);
+    if (source && !source.available) {
+      listeningDictation = undefined;
+      throw Error(
+        tr(
+          "Enable {method} in macOS Keyboard → Input Sources, then try again.",
+          { method: tr(inputMethodName(method)) },
+        ),
+      );
+    }
+    if (source?.changed) {
+      // Give the OS a turn to attach the newly selected IME to our editor.
+      return new Promise((resolve) => setTimeout(resolve, 150)).then(trigger);
+    }
+  }
+  return trigger();
+});
+async function startStreamingVoice(
+  automatic,
+  source = "macos",
+  testOnly = false,
+) {
+  if (automatic || voice || busy || dictation) return;
+  const requested = epoch;
+  if (mac) await requestMicrophone(systemPreferences, openMicrophone);
+  if (requested !== epoch) return;
+  status(tr("Preparing macOS streaming voice…"));
+  const { Silero } = require("./silero");
+  const { NativeDictation } = require("./native-dictation");
+  const vad = await Silero.create();
+  if (requested !== epoch) {
+    await vad.close();
+    return;
+  }
+  let speech;
+  try {
+    speech = new (require("./mac-speech").MacSpeech)(
+      macSpeechLanguage(config),
+      config.macSpeechOnline === true,
+      tr,
+    );
+  } catch (error) {
+    await vad.close();
+    throw error;
+  }
+  const adapter = new NativeDictation(speech, vad, {
+    translate: tr,
+    settleMs: () => (questions.pending ? 1200 : 800),
+    onsetFrames: () => (narrator.speaking ? 4 : 2),
+    begin({ first }) {
+      if (dictation !== adapter) return;
+      if (reviewing()) {
+        adapter.invalidate();
+        return;
+      }
+      stopReading();
+      const correcting = !questions.pending && live?.speechStarted?.();
+      if (
+        !questions.pending &&
+        (correcting || busy || inputHold || live?.pilot?.run)
+      ) {
+        if (live) live.interrupt();
+        else cancel();
+      }
+      if (first) live?.pilot?.speaking();
+      finish(tr("Listening to you…"));
+    },
+    clear() {
+      stopReading();
+      live?.pilot?.clearSpeechFrame();
+      ui("caption", null);
+    },
+    level(p) {
+      if (busy) live?.pilot?.candidate(p);
+      ui("level", p);
+    },
+    caption(text) {
+      if (dictation === adapter)
+        ui(testOnly ? "voiceTest" : "caption", {
+          ...(testOnly ? { type: "caption" } : {}),
+          text,
+          final: false,
+        });
+    },
+    final(text, metrics) {
+      if (dictation !== adapter || !voice) return;
+      if (testOnly) {
+        ui("voiceTest", { type: "caption", text, final: true });
+        return;
+      }
+      if (reviewing()) {
+        adapter.invalidate();
+        return;
+      }
+      ui("caption", { text, final: true });
+      void submit(text, metrics);
+    },
+    status(message) {
+      if (dictation === adapter && !busy) {
+        if (testOnly) ui("voiceTest", { type: "status", message });
+        else status(message);
+      }
+    },
+    error(message) {
+      if (dictation === adapter) {
+        stop(message);
+        if (testOnly) ui("voiceTest", { type: "error", message });
+      }
+    },
+  });
+  dictation = adapter;
+  const discard = () => {
+    adapter.close();
+    if (dictation === adapter) dictation = null;
+  };
+  try {
+    const capability = await speech.ready;
+    if (requested !== epoch || dictation !== adapter) {
+      discard();
+      return;
+    }
+    speech.setContext?.(speechContext.values());
+    if (!testOnly) await release();
+    if (requested !== epoch || dictation !== adapter) {
+      discard();
+      return;
+    }
+    voice = true;
+    ui("busy", false);
+    tray?.setToolTip(listeningTip());
+    watchEscape();
+    status(
+      tr(
+        capability.onDevice
+          ? "Listening on this Mac…"
+          : "Listening with Apple Speech (online allowed)…",
+      ),
+    );
+    return { capture: false, rate: 24000 };
+  } catch (error) {
+    const active = requested === epoch && dictation === adapter;
+    if (dictation === adapter) {
+      if (active) stop(error.message);
+      else discard();
+    }
+    if (testOnly && active)
+      ui("voiceTest", { type: "error", message: error.message });
+  }
+}
+ipcMain.handle("testVoice", async (event) => {
+  checkBar(event);
+  const source = voiceInput(config.voiceInput, process.platform);
+  if (source !== "macos")
+    throw Error(
+      "Select Mac built-in speech to test microphone recognition here.",
+    );
+  if (nativeVoiceStart) return;
+  const pending = (nativeVoiceStart = startStreamingVoice(false, source, true));
+  try {
+    return await pending;
+  } finally {
+    if (nativeVoiceStart === pending) nativeVoiceStart = null;
+  }
+});
+ipcMain.handle("voice", async (event, automatic = false) => {
+  if (
+    !bar ||
+    event.sender !== bar.webContents ||
+    event.senderFrame !== bar.webContents.mainFrame ||
+    reviewing()
+  )
+    return;
+  const input = voiceInput(config.voiceInput, process.platform);
+  if (input === "macos") {
+    if (nativeVoiceStart) return;
+    const pending = (nativeVoiceStart = startStreamingVoice(automatic, input));
+    try {
+      return await pending;
+    } finally {
+      if (nativeVoiceStart === pending) nativeVoiceStart = null;
+    }
+  }
+  if (input !== "provider") return;
   if (provider() === "deepseek") throw Error(tr("Text only"));
   const requested = epoch;
   const speech = configuredSpeech(config);
@@ -1603,13 +2358,13 @@ ipcMain.handle("voice", async (_, automatic = false) => {
       model: speech.speechModel,
       translate: tr,
       begin({ first }) {
-        narrator.stop();
+        stopReading();
         if (busy || client.pilot?.run) client.interrupt();
         if (first) client.pilot?.speaking();
         finish(tr("Listening to you…"));
       },
       clear() {
-        narrator.stop();
+        stopReading();
         client.pilot?.clearSpeechFrame();
         ui("caption", null);
       },
@@ -1737,6 +2492,42 @@ ipcMain.on("command", (_, input) => {
 });
 async function submit(input, voiceMetrics) {
   if (!input.trim()) return;
+  rememberSpeechTerms(input);
+  if (
+    mac &&
+    /^(停止|停止任务|取消|取消任务|stop|cancel|cancel task)[。.!！?？]*$/i.test(
+      input.trim(),
+    )
+  ) {
+    stop(tr("Task cancelled"));
+    return;
+  }
+  if (questions.pending) {
+    const normalized = input.trim().replace(/[。.!！?？]+$/u, "");
+    if (
+      /^(取消|取消任务|停止|停止任务|cancel|stop|cancel task)$/i.test(
+        normalized,
+      )
+    ) {
+      stop(tr("Task cancelled"));
+      return;
+    }
+    stopReading();
+    const pending = questions.pending;
+    const token = epoch;
+    try {
+      await release();
+    } catch {
+      status(tr("Could not return to the target app. Try answering again."));
+      return;
+    }
+    if (token !== epoch || questions.pending !== pending) return;
+    busy = true;
+    ui("busy", true);
+    watchEscape();
+    questions.answer(input);
+    return;
+  }
   if (windows && !live?.pilot?.pending) ui("trace", null);
   const submitted = performance.now();
   const visual = visualInput();
@@ -1815,11 +2606,15 @@ async function submit(input, voiceMetrics) {
       const request = client.ask(input);
       const requestEpoch = epoch;
       await request.catch((e) => {
-        if (requestEpoch === epoch) client.fail(e.message);
+        if (requestEpoch === epoch) {
+          client.fail(e.message);
+        }
       });
     }
   } catch (e) {
-    if (token === epoch) stop(tr(redact(e.message)));
+    if (token === epoch) {
+      endTask(tr(redact(e.message)));
+    }
   }
 }
 function windowFor(file, options) {
@@ -1847,7 +2642,7 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
-  narrator.stop();
+  haltReading();
   keys.clear();
   guard.reset();
   epoch++;
@@ -1970,18 +2765,18 @@ if (supportsPilot && process.argv.includes("--check-local-settings")) {
   app.quit();
 else
   app.whenReady().then(async () => {
-    await refresh().catch(() =>
-      console.warn("Application discovery unavailable"),
-    );
+    await refresh().catch(() => {});
 
     configPath = path.join(app.getPath("userData"), "preferences.json");
     if (fs.existsSync(configPath)) {
       try {
         const saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
-        if (saved && typeof saved === "object") config = saved;
-      } catch {
-        console.warn("Could not read preferences. Using defaults.");
-      }
+        if (saved && typeof saved === "object" && !Array.isArray(saved))
+          config = migrateVoicePreferences(
+            { interfaceLanguage: "en", ...saved },
+            process.platform,
+          );
+      } catch {}
     }
     locale = language(config.interfaceLanguage);
     if (!startupAccess) preloadKey();
@@ -2007,18 +2802,21 @@ else
     if (windows) overlay.setContentProtection(true);
     bar = windowFor("bar", {
       ...compact,
-      ...(mac ? { type: "panel" } : {}),
+      movable: true,
+      ...(mac ? { acceptFirstMouse: true } : {}),
     });
+    if (mac) macWindow = new (require("./mac-window").MacWindow)(bar, screen);
     if (windows) bar.setContentProtection(true);
     visibility = new Visibility(bar);
     position(compact.height);
-    if (process.platform === "win32")
+    if (windows || mac)
       stopActiveWatch = watchActiveWindow(bar, () => {
-        previous = driver.active();
+        const active = driver.active();
+        if (!mac || active) previous = active;
       });
     const toggle = () => {
       if (bar.isFocused()) {
-        stop();
+        stop("");
         bar.hide();
       } else show();
     };
@@ -2027,6 +2825,11 @@ else
       : globalShortcut.register("Alt+Space", toggle)
         ? "Alt + Space"
         : tr("Tray only");
+    try {
+      voiceHotkey.set(config.voiceHotkey ?? "ctrl+alt+space");
+    } catch (error) {
+      voiceHotkeyError = error.message;
+    }
     tray = new Tray(
       nativeImage
         .createFromPath(path.join(__dirname, "../assets/tray.png"))

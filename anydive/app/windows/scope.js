@@ -218,9 +218,14 @@ function validateScope(steps) {
     if (action === "release") held.clear();
     const keys = [...held, ...(text || "").split("+")];
     if (
-      ["display", "open", "create_text", "record", "copy_region"].includes(
-        action,
-      ) ||
+      [
+        "display",
+        "open",
+        "open_url",
+        "create_text",
+        "record",
+        "copy_region",
+      ].includes(action) ||
       (["keydown", "hotkey", "press"].includes(action) &&
         (keys.some((k) => ["alt", "meta", "cmd"].includes(k)) ||
           (keys.some((k) => ["ctrl", "primary"].includes(k)) &&

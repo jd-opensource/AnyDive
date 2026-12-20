@@ -1,3 +1,4 @@
+const questions = require("./questions");
 const { tool } = require("./commands");
 const { instructions } = require("./realtime");
 
@@ -9,7 +10,7 @@ function prompt(preferences) {
   );
 }
 
-function google(key, model, preferences) {
+function google(key, model, preferences, canAsk = false) {
   return {
     url:
       "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
@@ -19,7 +20,14 @@ function google(key, model, preferences) {
       setup: {
         model: "models/" + model,
         generationConfig: { responseModalities: ["AUDIO"] },
-        systemInstruction: { parts: [{ text: prompt(preferences) }] },
+        systemInstruction: {
+          parts: [
+            {
+              text:
+                prompt(preferences) + (canAsk ? questions.instructions : ""),
+            },
+          ],
+        },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         realtimeInputConfig: {
@@ -30,6 +38,16 @@ function google(key, model, preferences) {
         tools: [
           {
             functionDeclarations: [
+              ...(canAsk
+                ? [
+                    {
+                      name: questions.tool.name,
+                      description: questions.tool.description,
+                      parametersJsonSchema: questions.tool.parameters,
+                      behavior: "BLOCKING",
+                    },
+                  ]
+                : []),
               {
                 name: tool.name,
                 description: tool.description,
@@ -92,7 +110,7 @@ function google(key, model, preferences) {
   };
 }
 
-function router(key, model, preferences) {
+function router(key, model, preferences, canAsk = false) {
   const item = (item) => ({ type: "conversation.item.create", item });
   const message = (part) =>
     item({ type: "message", role: "user", content: [part] });
@@ -108,8 +126,12 @@ function router(key, model, preferences) {
       session: {
         type: "realtime",
         output_modalities: ["audio"],
-        instructions: prompt(preferences),
-        tools: [tool],
+        instructions:
+          prompt(preferences) + (canAsk ? questions.instructions : ""),
+        tools: [
+          tool,
+          ...(canAsk ? [{ type: "function", ...questions.tool }] : []),
+        ],
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },

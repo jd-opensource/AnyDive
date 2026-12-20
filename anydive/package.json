@@ -40,7 +40,8 @@
         "\\.(pak|bin|dat|car|asar|icns)$"
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "AnyDive listens while voice control is active."
+        "NSMicrophoneUsageDescription": "AnyDive listens while voice control is active.",
+        "NSSpeechRecognitionUsageDescription": "AnyDive uses Apple Speech for live captions and spoken commands while voice control is active."
       },
       "files": [
         "app/**",

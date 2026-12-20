@@ -36,25 +36,51 @@ const keys = {
 [29, 18, 19, 20, 21, 23, 22, 26, 28, 25].forEach(
   (code, i) => (keys[i] = [code, 48 + i]),
 );
+[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].forEach(
+  (code, i) => (keys["f" + (i + 1)] = [code, 112 + i]),
+);
 
-function foregroundProcess() {
+function foregroundApplications() {
   const objc = ffi.load("/usr/lib/libobjc.A.dylib");
   const getClass = objc.func("void *objc_getClass(const char *)");
   const selector = objc.func("void *sel_registerName(const char *)");
   const object = objc.func("void *objc_msgSend(void *, void *)");
   const integer = objc.func("int objc_msgSend(void *, void *)");
+  const withPid = objc.func("void *objc_msgSend(void *, void *, int)");
+  const activate = objc.func(
+    "bool objc_msgSend(void *, void *, unsigned long)",
+  );
+  const running = getClass("NSRunningApplication");
+  const byPid = selector("runningApplicationWithProcessIdentifier:");
+  const activateWithOptions = selector("activateWithOptions:");
   const workspace = object(
     getClass("NSWorkspace"),
     selector("sharedWorkspace"),
   );
   const front = selector("frontmostApplication");
   const pid = selector("processIdentifier");
-  return () => {
+  const active = () => {
     const app = object(workspace, front);
     const target = app && integer(app, pid);
-    if (!(target > 0) || target === process.pid)
-      throw Error("No foreground app to receive Escape.");
-    return target;
+    return target > 0 && target !== process.pid ? target : null;
+  };
+  return {
+    active,
+    focus(target) {
+      if (
+        !Number.isSafeInteger(target) ||
+        target <= 0 ||
+        target === process.pid
+      )
+        return false;
+      const application = withPid(running, byPid, target);
+      return !!application && activate(application, activateWithOptions, 2);
+    },
+    escapeTarget() {
+      const target = active();
+      if (!target) throw Error("No foreground app to receive Escape.");
+      return target;
+    },
   };
 }
 
@@ -91,8 +117,11 @@ function quartz() {
   const count = lib.func(
     "uint32_t CGEventSourceCounterForEventType(int, uint32_t)",
   );
+  const buttonHeld = lib.func("bool CGEventSourceButtonState(int, uint32_t)");
+  const keyHeld = lib.func("bool CGEventSourceKeyState(int, uint16_t)");
+  const physicalKeys = [...new Set(Object.values(keys).map(([code]) => code))];
   const sessionTap = 1;
-  const emit = (e, pid, tap = 0) => {
+  const emit = (e, pid, tap = sessionTap) => {
     try {
       if (pid === undefined) post(tap, e);
       else postToPid(pid, e);
@@ -106,12 +135,23 @@ function quartz() {
     return e;
   }
   return {
+    ...foregroundApplications(),
     requestScreen: () => lib.func("bool CGRequestScreenCaptureAccess(void)")(),
     typing: () => idle(1, 10) < 0.032,
     // HID left/right button downs persist across polling gaps. Our generated
     // pointer events enter downstream at the session tap.
     clickCount: () => count(1, 1) + count(1, 3),
     physicalClick: () => Math.min(idle(1, 1), idle(1, 3)) < 0.035,
+    pointerActivity: () =>
+      [5, 6, 7, 27].reduce((n, type) => n + count(1, type), 0),
+    inputActivity: () =>
+      [1, 2, 3, 4, 10, 11, 12, 22, 25, 26].reduce(
+        (n, type) => n + count(1, type),
+        0,
+      ),
+    inputHeld: () =>
+      [0, 1, 2].some((button) => buttonHeld(1, button)) ||
+      physicalKeys.some((key) => keyHeld(1, key)),
     move: (p, dragging = false) =>
       emit(pointer(dragging ? 6 : 5, p, 0), undefined, sessionTap),
     mouseButton: (p, down) =>
@@ -126,7 +166,6 @@ function quartz() {
         }
     },
     scroll: (dy, dx = 0) => emit(wheel(null, 0, 2, "int", -dy, "int", -dx)),
-    escapeTarget: foregroundProcess(),
     key(code, down, mask, pid) {
       const e = keyboard(null, code, down);
       flags(e, mask);

@@ -114,6 +114,11 @@ function watchClicks(driver) {
     },
   };
 }
+function watchPhysicalMotion(driver) {
+  if (!driver?.pointerActivity) return;
+  const initial = driver.pointerActivity();
+  return { changed: () => driver.pointerActivity() !== initial };
+}
 
 function inputReason(driver, focused) {
   if (driver.physicalClick?.()) return clickPause;
@@ -133,9 +138,17 @@ function actionGuard({
   alignPhysical,
   signal,
   clicks,
+  physicalMotion,
 }) {
   const smart = usesSmartMovement(mode);
   const autonomous = pointerMode(mode) === "autonomous";
+  const pointerChanged = () => {
+    // A stale/failed posted move needs a new observation, not a claim that
+    // the user moved the mouse. Coordinates are never trusted in either case.
+    if (physicalMotion && !physicalMotion.changed())
+      throw new Reobserve("Pointer position changed without physical movement");
+    throw new Takeover(movementPause);
+  };
   return async function check(
     target,
     { strict = false, align = false, postedFrom } = {},
@@ -166,19 +179,17 @@ function actionGuard({
         postedFrom.y === current.y &&
         movedDuringAction(mode, target, current)
       ) {
-        if (performance.now() >= landingDeadline)
-          throw new Takeover(movementPause);
+        if (performance.now() >= landingDeadline) pointerChanged();
         await delay(10, null, { signal });
         continue;
       }
       postedFrom = undefined;
       if (!smart || strict) {
-        if (movedDuringAction(mode, target, current))
-          throw new Takeover(movementPause);
+        if (movedDuringAction(mode, target, current)) pointerChanged();
         if (align) alignPhysical?.(target);
         return current;
       }
-      if (motion(current)) throw new Takeover(movementPause);
+      if (motion(current)) pointerChanged();
       if (corrected) {
         if (distance(target, current)) {
           if (!autonomous)
@@ -263,6 +274,7 @@ module.exports = {
   inputReason,
   clickPause,
   watchClicks,
+  watchPhysicalMotion,
   movementPause,
   actionGuard,
   pointerMode,

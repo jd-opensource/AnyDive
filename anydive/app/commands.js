@@ -1,5 +1,6 @@
 const { quickCommand } = require("./languages");
 const { shortcut } = require("./shortcuts");
+const { webAddress } = require("./web-address");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
 const { installed, normalize } = require("./applications");
 const chordPattern =
@@ -131,6 +132,7 @@ class LocalCommands {
 }
 const actions = [
   "open",
+  "open_url",
   "create_text",
   "move",
   "click",
@@ -172,7 +174,7 @@ const tool = {
             text: {
               type: "string",
               description:
-                "Literal text, shortcut, or exact installed application display name as supplied by the user. create_text saves a new private plain text file. No paths or URLs.",
+                "Literal text, shortcut, or exact installed application display name. open_url takes a complete HTTP/HTTPS URL and opens the default browser. open takes an installed app name, never a URL or path. create_text saves a new private plain text file.",
             },
             document: {
               type: "boolean",
@@ -201,7 +203,9 @@ function validate(steps) {
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
-      ["open", "create_text", "type", "press", "label"].includes(a) &&
+      ["open", "open_url", "create_text", "type", "press", "label"].includes(
+        a,
+      ) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
@@ -224,6 +228,7 @@ function validate(steps) {
       if (!folders.includes(name)) installed.require(name);
       s.text = name;
     }
+    if (a === "open_url") s.text = webAddress(s.text);
     if (a === "press") {
       const chord = normalizeChord(s.text);
       if (!chord) throw Error("Unsupported shortcut");

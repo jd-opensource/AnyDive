@@ -1,3 +1,4 @@
+const questions = require("./questions");
 const WebSocket = require("ws");
 const { speechError } = require("./speech-models");
 const { tool, validate } = require("./commands");
@@ -37,8 +38,14 @@ class Live {
             ? { reasoning: { effort: "low" } }
             : {}),
           instructions:
-            instructions + "\nUser preferences: " + this.preferences,
-          tools: [tool],
+            instructions +
+            (this.askUser ? questions.instructions : "") +
+            "\nUser preferences: " +
+            this.preferences,
+          tools: [
+            tool,
+            ...(this.askUser ? [{ type: "function", ...questions.tool }] : []),
+          ],
           audio: {
             input: {
               format: { type: "audio/pcm", rate: 24000 },
@@ -182,7 +189,8 @@ class Live {
     this.refresh.unref?.();
   }
   async perform(call, g) {
-    if (call.name !== "desktop") throw Error("Unknown tool");
+    if (call.name !== "desktop" && !(this.askUser && call.name === "ask_user"))
+      throw Error("Unknown tool");
     if (
       typeof call.call_id !== "string" ||
       !call.call_id ||
@@ -190,9 +198,15 @@ class Live {
     )
       throw Error("Paused · Duplicate or missing tool ID.");
     this.seen.add(call.call_id);
-    const steps = toolSteps(call);
+    const question =
+      call.name === "ask_user"
+        ? questions.validate(JSON.parse(call.arguments))
+        : null;
+    const steps = question ? null : toolSteps(call);
     try {
-      const result = await this.act(steps);
+      const result = question
+        ? JSON.stringify({ answer: await this.askUser(question) })
+        : await this.act(steps);
       if (this.closed || g !== this.generation) return;
       this.send("conversation.item.create", {
         item: {
@@ -255,6 +269,8 @@ class Live {
           this.id !== e.response_id ||
           this.started ||
           call?.type !== "function_call" ||
+          // Questions wait for response.done so the whole tool batch is checked.
+          call.name !== "desktop" ||
           call.status !== "completed" ||
           !call.call_id ||
           (this.rounds >= 20 && !this.autonomous?.())
@@ -308,10 +324,16 @@ class Live {
             calls[0]?.name !== "desktop")
         )
           throw Error("Paused · The completed call changed.");
+        if (
+          calls.some((call) => call.name === "ask_user") &&
+          calls.length !== 1
+        )
+          throw Error("A question must be sent alone.");
         const ids = new Set();
         for (const call of calls) {
           if (
-            call.name !== "desktop" ||
+            (call.name !== "desktop" &&
+              !(call.name === "ask_user" && this.askUser)) ||
             typeof call.call_id !== "string" ||
             !call.call_id ||
             ids.has(call.call_id) ||
@@ -321,7 +343,9 @@ class Live {
           if (this.seen.has(call.call_id) && call.call_id !== this.started?.id)
             throw Error("Paused · Duplicate or missing tool ID.");
           ids.add(call.call_id);
-          toolSteps(call);
+          if (call.name === "ask_user")
+            questions.validate(JSON.parse(call.arguments));
+          else toolSteps(call);
         }
         if (!calls.length) {
           this.done(this.reply || "Done");

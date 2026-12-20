@@ -84,7 +84,7 @@ The in-memory trace shows the last 32 turns. Dismissing the answer or starting a
 
 Text commands work without speech services. Cloud transcription works without a local Whisper server. Turn off **OpenAI realtime voice** to use [local Whisper](local.md). Allow desktop apps to access the microphone in Windows privacy settings if needed.
 
-Windows secure storage encrypts saved keys. The application stores addresses, model names and encrypted keys in your user profile. Saving a different gateway address clears its previous key. Keep personal settings, logs and screenshots of connection details out of submissions.
+Windows secure storage encrypts saved keys. The application stores addresses, model names and encrypted keys in your user profile. Gateway keys remain bound to their saved address; choose or add a matching key when changing addresses. Keep personal settings, logs and screenshots of connection details out of submissions.
 
 ## Build and verification
 

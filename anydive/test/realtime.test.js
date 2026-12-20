@@ -274,3 +274,153 @@ test("an invalid later tool cannot leak its arguments or run a partial batch", a
   assert.deepEqual(acted, []);
   assert.deepEqual(done, []);
 });
+
+test("Realtime text turns hold a question tool until the external speech engine supplies an answer", async () => {
+  let answer, notified;
+  const requested = new Promise((resolve) => {
+    notified = resolve;
+  });
+  const { client, ws, acted, done } = setup({
+    askUser: async () => {
+      notified();
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    },
+  });
+  ws.open();
+  await client.ask("保存文件");
+  const call = {
+    type: "function_call",
+    name: "ask_user",
+    call_id: "q",
+    arguments: JSON.stringify({ question: "保存到哪里？", options: [] }),
+  };
+  const work = client.receive({
+    type: "response.done",
+    response: {
+      metadata: { turn: String(client.generation) },
+      status: "completed",
+      output: [call],
+    },
+  });
+  await requested;
+  assert.deepEqual(acted, []);
+  assert.deepEqual(done, []);
+  answer("下载");
+  await work;
+  const output = ws.sent.find((event) => event.item?.call_id === "q");
+  assert.match(output.item.output, /下载/);
+  client.close();
+});
+
+test("streamed Realtime questions wait for the complete response and resume once with a fresh screen", async (t) => {
+  const answer = Promise.withResolvers();
+  let prompted = 0,
+    screen = "before";
+  const { client, ws, acted, errors } = setup({
+    frame: async () => screen,
+    askUser: async () => {
+      prompted++;
+      return answer.promise;
+    },
+  });
+  t.after(() => {
+    answer.resolve("桌面");
+    client.close();
+  });
+  ws.open();
+  await client.ask("保存文件");
+  const metadata = { turn: String(client.generation) };
+  await client.receive({
+    type: "response.created",
+    response: { id: "r1", metadata },
+  });
+  const call = {
+    type: "function_call",
+    name: "ask_user",
+    status: "completed",
+    call_id: "question",
+    arguments: JSON.stringify({ question: "保存到哪里？", options: [] }),
+  };
+  await client.receive({
+    type: "response.output_item.done",
+    response_id: "r1",
+    item: call,
+  });
+  assert.equal(prompted, 0);
+  const work = client.receive({
+    type: "response.done",
+    response: { id: "r1", metadata, status: "completed", output: [call] },
+  });
+  await tick();
+  assert.equal(prompted, 1);
+  assert.deepEqual(acted, []);
+  assert.equal(ws.sent.filter((e) => e.item?.call_id === "question").length, 0);
+  screen = "after";
+  answer.resolve("桌面");
+  await work;
+  const results = ws.sent.filter((e) => e.item?.call_id === "question");
+  assert.equal(results.length, 1);
+  assert.deepEqual(JSON.parse(results[0].item.output), { answer: "桌面" });
+  assert.deepEqual(ws.sent.at(-2).item.content, [
+    { type: "input_image", image_url: "after" },
+  ]);
+  assert.equal(ws.sent.at(-1).type, "response.create");
+  assert.equal(prompted, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("a streamed question mixed with actions is rejected before prompting", async (t) => {
+  let prompted = 0;
+  const { client, ws, acted } = setup({
+    askUser: async () => {
+      prompted++;
+      return "桌面";
+    },
+  });
+  t.after(() => client.close());
+  ws.open();
+  await client.ask("保存文件");
+  const metadata = { turn: String(client.generation) };
+  await client.receive({
+    type: "response.created",
+    response: { id: "r1", metadata },
+  });
+  const call = {
+    type: "function_call",
+    name: "ask_user",
+    status: "completed",
+    call_id: "question",
+    arguments: JSON.stringify({ question: "保存到哪里？", options: [] }),
+  };
+  await client.receive({
+    type: "response.output_item.done",
+    response_id: "r1",
+    item: call,
+  });
+  await assert.rejects(
+    client.receive({
+      type: "response.done",
+      response: {
+        id: "r1",
+        metadata,
+        status: "completed",
+        output: [
+          call,
+          {
+            type: "function_call",
+            name: "desktop",
+            call_id: "action",
+            arguments: JSON.stringify({
+              steps: [{ action: "scroll", dy: 200 }],
+            }),
+          },
+        ],
+      },
+    }),
+    /A question must be sent alone/,
+  );
+  assert.equal(prompted, 0);
+  assert.deepEqual(acted, []);
+});

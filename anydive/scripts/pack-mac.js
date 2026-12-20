@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 if (process.platform !== "darwin") throw Error("Requires macOS");
 const folder = "dist/live",
-  bundle = path.resolve(folder, "mac-" + process.arch, "AnyDive.app");
+  outputName = process.arch === "x64" ? "mac" : "mac-" + process.arch,
+  bundle = path.resolve(folder, outputName, "AnyDive.app");
 const pin = "dist/.anydive-identity";
 fs.mkdirSync("dist", { recursive: true });
 const { signingIdentity } = require("../app/compatibility");
@@ -29,7 +30,7 @@ if (requested && !identity)
   throw Error("Configured code-signing identity unavailable.");
 if (!identity && matches.length)
   throw Error("Select the stable identity with ANYDIVE_SIGN_IDENTITY.");
-const old = path.resolve("dist/mac-" + process.arch, "AnyDive.app");
+const old = path.resolve("dist", outputName, "AnyDive.app");
 const signing = (app) =>
   require("node:child_process").spawnSync(
     "codesign",
@@ -66,12 +67,40 @@ require("./stage-mac")((cwd) =>
 for (const file of [
   bundle,
   path.join(bundle, "Contents/Resources/Screen.dylib"),
+  path.join(bundle, "Contents/Resources/Speech.dylib"),
 ]) {
   execFileSync("codesign", ["--verify", "--deep", "--strict", file]);
   if (identity && !signing(file).includes("Authority=" + identity.name))
     throw Error("Unexpected signing identity.");
 }
+const playbackEnv = { ...process.env };
+delete playbackEnv.ELECTRON_RUN_AS_NODE;
+execFileSync(
+  require("electron"),
+  [
+    path.resolve("scripts/verify-mac-window.js"),
+    "--window-app-root=" + path.join(bundle, "Contents/Resources/app.asar/app"),
+  ],
+  { stdio: "inherit", env: playbackEnv, timeout: 30000 },
+);
+execFileSync(
+  require("electron"),
+  [
+    path.resolve("scripts/verify-voice-playback.js"),
+    "--voice-app-root=" + path.join(bundle, "Contents/Resources/app.asar/app"),
+  ],
+  { stdio: "inherit", env: playbackEnv, timeout: 45000 },
+);
 if (identity) fs.writeFileSync(pin, identity.sha + "\n");
+if (process.argv.includes("--zip"))
+  execFileSync("ditto", [
+    "-c",
+    "-k",
+    "--sequesterRsrc",
+    "--keepParent",
+    bundle,
+    path.resolve("dist", "AnyDive-mac-" + process.arch + ".zip"),
+  ]);
 if (process.argv.includes("--dmg")) {
   const staging = fs.mkdtempSync(path.join(folder, "image-"));
   const dmg = path.resolve("dist", "AnyDive-mac-" + process.arch + ".dmg");

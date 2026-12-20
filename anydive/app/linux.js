@@ -52,6 +52,7 @@ const modifiers = {
   shift: "shift",
   meta: "super",
 };
+for (let i = 1; i <= 12; i++) symbols["f" + i] = "F" + i;
 function chord(value) {
   const parts = value
     .toLowerCase()

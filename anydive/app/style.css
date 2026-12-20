@@ -356,6 +356,21 @@ header small {
   letter-spacing: 0;
   color: var(--muted);
 }
+.mac #command,
+.mac #settings > header {
+  -webkit-app-region: no-drag;
+  cursor: grab;
+}
+.mac #command:active,
+.mac #settings > header:active {
+  cursor: grabbing;
+}
+.mac #settings > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
 #back {
   font-size: 20px;
   line-height: 1;
@@ -380,6 +395,11 @@ nav [aria-pressed="true"] {
 #modelList,
 #guideProvider,
 #language,
+#voiceSource,
+#voiceOutput,
+#macSpeechLanguage,
+#keyProfile,
+#speechModel,
 #pointerMode,
 #speed {
   font: inherit;
@@ -634,4 +654,138 @@ footer button {
   background: #7892ab14;
   padding: 10px;
   border-radius: 9px;
+}
+
+.advancedSettings {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.advancedSettings summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.voiceTestPanel {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+#voiceTestCaption {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 15px;
+}
+#voiceTestCaption:empty,
+#setupStatus:empty {
+  display: none;
+}
+#setupStatus {
+  color: var(--blue);
+}
+
+#settings input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  accent-color: #2369f2;
+}
+#testVoice,
+#saveKey {
+  color: var(--blue);
+  background: var(--line);
+}
+#saveKey {
+  margin-top: 10px;
+}
+#keyStatus:empty {
+  display: none;
+}
+
+#questionChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#questionChoices button,
+#stopNarration {
+  padding: 7px 12px;
+  border-radius: 8px;
+  font: inherit;
+}
+#questionText {
+  user-select: text;
+}
+#questionPanel {
+  margin: 8px 12px;
+}
+#questionChoices button {
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+#questionChoices button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#stopNarration {
+  margin: 0 12px 10px;
+  color: var(--blue);
+}
+
+/* Native selects otherwise ignore the rounded settings field style on macOS. */
+#settings select {
+  -webkit-app-region: no-drag;
+  appearance: none;
+  font: inherit;
+  color: var(--ink);
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 28px 7px 10px;
+  max-width: 100%;
+}
+#settings select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#interfaceLanguage {
+  min-width: 118px;
+}
+#voiceHotkey {
+  cursor: pointer;
+}
+#voiceHotkey[data-recording="true"] {
+  border-color: var(--blue);
+}
+#appVersion {
+  overflow-wrap: anywhere;
+}
+.settingsGroup > h2 {
+  font-size: 15px;
+  margin: 14px 0 6px;
+}
+#connectionPage:not([hidden]) + #voicePage:not([hidden]) {
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 12px;
+}
+.sectionActions {
+  margin-top: 14px;
+}
+.sectionActions > button {
+  min-height: 36px;
+}
+.sectionActions > p:empty {
+  display: none;
 }

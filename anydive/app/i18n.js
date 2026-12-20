@@ -309,6 +309,360 @@ const korean = {
 };
 
 const simplifiedChinese = {
+  "If screen recording is already enabled after an update, remove the old AnyDive entry from System Settings, add AnyDive from Applications again, then quit and reopen it.":
+    "如果更新后屏幕录制开关已经打开、应用仍提示未授权，请在系统设置移除旧 AnyDive 条目，从「应用程序」重新添加 AnyDive，再退出重开。",
+  "Could not return to the target app. Try answering again.":
+    "无法回到目标应用，请重新回答。",
+  "Could not return to the target app. Select it and try again.":
+    "无法回到目标应用，请先切换到需要操作的应用再试。",
+  "Reading aloud": "朗读中",
+  "Type your answer above. This voice source does not support spoken answers during a task.":
+    "请在上方输入回答。当前语音来源暂不支持任务中的语音追问。",
+  "Waiting for your answer": "等待你回答",
+  "Reply by voice or type above. The task will continue after your answer.":
+    "可以语音回答，或在上方输入文字。回答后继续原任务。",
+  "Stop reading aloud": "停止朗读",
+  "Voice output": "语音输出",
+  "Read replies and questions aloud": "朗读回复和追问",
+  "Read task results aloud": "朗读任务结果",
+  "Read model questions aloud": "朗读模型的追问",
+  "Read answers and questions aloud": "朗读问答和追问",
+  "Answers to your questions and model follow-up questions are shown and read aloud. Action completion stays on screen. Voice input keeps listening until you stop it.":
+    "问答内容和模型追问先显示文字，再朗读；操作完成提示只显示文字。开启语音后持续监听，直到你主动停止。",
+  "Paused for your input · Continuing after the pointer settles":
+    "已挂起 · 等你操作完，停稳后继续",
+  "Continuing · Checking the current screen": "正在继续 · 重新检查当前画面",
+  "Only questions awaiting your answer are read aloud. Task results stay on screen. Voice input keeps listening between tasks until you stop it.":
+    "只朗读需要你回答的问题，任务结果仅在界面显示。开启录音后持续监听，任务结束不关麦，直到你主动停止。",
+  "Questions are read automatically while voice input is active.":
+    "开启语音输入后，会自动朗读模型的追问。",
+  "Reading voice": "朗读声音",
+  "Mac system voice": "Mac 系统声音",
+  "Mac system voice · Automatically matches Chinese or English replies":
+    "Mac 系统声音 · 自动匹配中文或英文回复",
+  "No Chinese system voice is installed. Add a Chinese voice in the speech settings under System Settings → Accessibility, then try again.":
+    "未找到已安装的中文系统声音。请在「系统设置 → 辅助功能」的朗读设置中添加中文声音，然后重试。",
+  "No matching system voice is installed. Add a voice for this language in the speech settings under System Settings → Accessibility, then try again.":
+    "未找到匹配的系统声音。请在「系统设置 → 辅助功能」的朗读设置中添加对应语言的声音，然后重试。",
+  "Reading speed": "朗读语速",
+  "With Apple voice input active, speak to interrupt a question and answer. If echo cancellation is unavailable, listening resumes after playback.":
+    "开启 Apple 语音输入后，可直接开口打断朗读并回答。若设备未提供回声消除，读完后恢复监听。",
+  "Click the field and press a shortcut. Save to apply. Backspace clears it; Escape cancels recording. Opens AnyDive and starts the selected voice input from any app.":
+    "点击输入框，直接按下快捷键，再保存生效。退格键清空，Esc 取消录制。可从任意应用唤起 AnyDive 并开启所选语音输入。",
+  "Press a shortcut now. Backspace clears it; Escape cancels.":
+    "请按下快捷键；退格键清空，Esc 取消。",
+  "Recording ended. Click to try again.": "录制已结束，点击输入框可重试。",
+  "Shortcut recording cancelled.": "已取消快捷键录制。",
+  "Shortcut recorded. Save to apply.": "已录入快捷键，点击保存后生效。",
+  "Voice shortcut saved.": "语音快捷键已保存。",
+  "Voice shortcut disabled.": "语音快捷键已停用。",
+  "Too many clarification rounds. Please restate the task.":
+    "追问轮次过多，请重新描述任务。",
+  "The microphone pauses during playback and resumes automatically. Use Stop reading aloud to answer sooner.":
+    "朗读时暂停收音，读完自动恢复。想提前回答，可点击“停止朗读”。",
+  "Could not read the reply aloud. You can read it on screen.":
+    "朗读失败，可以在屏幕上查看回复。",
+
+  "Save and check": "保存并检查",
+  "Open website": "打开网页",
+  "open url…": "正在打开网页…",
+  "Requested website open in the default browser":
+    "已请求系统默认浏览器打开网页",
+  "Use a complete HTTP or HTTPS website address.":
+    "请使用完整的 HTTP 或 HTTPS 网页地址。",
+  "Use a website address without embedded credentials.":
+    "网页地址不能包含账号或密码。",
+  "Could not ask the default browser to open this page.":
+    "无法调用默认浏览器，请检查系统的默认浏览器设置。",
+  "Add key": "添加 Key",
+  "Edit key": "编辑 Key",
+  "Cancel editing": "取消编辑",
+  Default: "默认",
+  "Last used": "上次使用",
+  "No key selected": "未选择 Key",
+  "No saved keys for this service": "此服务商还没有保存 Key",
+  "Optional · named automatically": "可不填，自动命名",
+  "Leave blank to keep the saved key": "留空则保留原密钥",
+  "Keys belong to this service. Each model remembers its last saved key.":
+    "这里只显示当前服务商的 Key，切换模型时自动恢复上次保存的选择。",
+  "Key deleted. This change is already saved.":
+    "Key 已删除并保存，无需再次点击保存。",
+  "Could not delete the key. It is still saved. {error}":
+    "删除失败，Key 仍保留。{error}",
+  "Enter a key or cancel adding.": "请输入密钥，或取消添加。",
+  "Recheck saved key": "重新检查已存 Key",
+  "Select, rename or remove a saved key, then Save and check. Older keys are included.":
+    "选择、改名或删除后，点击下方“保存并检查”。旧版保存的 Key 也在这里。",
+  "Key saved. Checking authentication…": "Key 已保存，正在检查认证…",
+  "Key authentication passed. Model access and remaining quota are checked when used.":
+    "Key 认证通过。模型权限和剩余额度以实际调用为准。",
+  "Key rejected by the service. Replace it and save again.":
+    "服务拒绝了这个 Key，请替换后重新保存。",
+  "The service denied this check. Check key permissions or regional restrictions; validity is unconfirmed.":
+    "服务禁止了本次检查，请检查 Key 权限或地区限制；暂时无法确认有效性。",
+  "The service reports insufficient credit. Check your account balance.":
+    "服务提示额度不足，请检查账户余额。",
+  "The service rate limit was reached. Try again later; validity is unconfirmed.":
+    "服务触发了频率限制，稍后再试；暂时无法确认有效性。",
+  "The endpoint redirects elsewhere. Check the Base URL; the key was not forwarded.":
+    "接口发生跳转，请检查服务地址；Key 没有被转发到跳转地址。",
+  "This service has no supported read-only key check. The key is saved; validity is unconfirmed.":
+    "该服务不支持当前的只读检查。Key 已保存，暂时无法确认有效性。",
+  "The service is temporarily unavailable. The key is saved; try again later.":
+    "服务暂时不可用。Key 已保存，请稍后重试。",
+  "The service responded but did not confirm authentication. The key is saved; validity is unconfirmed.":
+    "服务可以连通，但响应无法证明 Key 有效。Key 已保存，可在实际调用时确认。",
+  "The check timed out. The key is saved; check your network and try again.":
+    "检查超时。Key 已保存，请检查网络后重试。",
+  "Could not reach the service. The key is saved; check your network and try again.":
+    "无法连接服务。Key 已保存，请检查网络后重试。",
+  "No key selected. Add a key if this service requires one.":
+    "未选择 Key；如果服务需要认证，请添加 Key。",
+  "Could not check the saved key. Try again.": "暂时无法检查已存 Key，请重试。",
+  "Choose the model that understands and carries out commands. Configure speech separately in Voice input.":
+    "在这里配置理解和执行指令的模型，语音来源在“语音输入”中单独设置。",
+  Close: "关闭",
+  "Allow Apple online recognition": "允许 Apple 在线识别",
+  "Start with the microphone. Live captions appear as you speak; pauses submit the sentence. No voice API key needed.":
+    "点击麦克风开始，显示实时字幕，停顿后自动提交整句。无需语音 API Key。",
+  "Save key changes": "保存 Key 变更",
+  "Keep this key": "撤销删除",
+  "In use": "使用中",
+  "Select, rename or remove a saved key, then save key changes. Older keys are included.":
+    "选择、改名或删除后，点击“保存 Key 变更”。旧版保存的 Key 也在这里。",
+  "Models & voice": "模型与语音",
+  "Core model": "核心模型",
+  "Speech input and output": "语音输入与输出",
+  "Choose the model that understands and carries out commands. Speech input and output have their own settings below.":
+    "选择负责理解、追问和执行任务的模型。下方单独设置语音输入与输出。",
+  "Mac speech uses the system recognizer and voice. Model service voice keeps the existing provider's speech capabilities.":
+    "Mac 内置语音使用系统识别和朗读，无需语音 Key。选择模型服务语音时，沿用上方服务商已有的语音能力。",
+  "System voice reads the reply aloud, then listening resumes automatically.":
+    "系统朗读问题或回复后，会自动继续监听你的回答。",
+  "This model service has no voice input. Choose Mac built-in speech.":
+    "当前模型服务不提供语音输入，请选择 Mac 内置语音。",
+  "Select Mac built-in speech to test microphone recognition here.":
+    "请先选择 Mac 内置语音，再在这里试说。",
+  "Model service": "模型服务",
+  General: "通用",
+  "Save model settings": "保存模型设置",
+  "Save voice settings": "保存语音设置",
+  "Save general settings": "保存通用设置",
+  "Model settings saved.": "模型设置已保存。",
+  "Voice settings saved.": "语音设置已保存。",
+  "General settings saved.": "通用设置已保存。",
+  "Choose how speech becomes text. Your model service is configured separately.":
+    "选择语音转文字的方式，模型服务单独配置。",
+  "Speech source": "语音来源",
+  "Mac built-in speech": "Mac 内置语音识别",
+  "Current system input method": "当前系统输入法",
+  "Model service voice": "模型服务语音",
+  "More input methods": "更多输入法",
+  "Recognition language": "识别语言",
+  "Use Mac system language": "使用 Mac 系统语言",
+  "Off: recognize on this Mac only. On: Apple may use its online service. Chinese is selected by default in the Chinese interface.":
+    "关闭时仅在本机识别；开启后 Apple 可以使用在线服务。中文界面默认识别普通话。",
+  "Input method options": "输入法选项",
+  "Input method voice shortcut (optional)": "输入法语音快捷键（可选）",
+  "Start voice input from your input method. AnyDive shows the text it provides; audio is handled by that input method.":
+    "从输入法开启语音输入，AnyDive 会显示它输出的文字。声音由输入法处理。",
+  "Review the transcript, then press Send. Start voice again for another instruction.":
+    "确认文字后点发送。下一条指令需要再次开启输入法语音。",
+  "Confirmed speech is sent after a 1.2-second pause. Editing or leaving the field pauses submission. Start voice again for another instruction.":
+    "确认后的语音文字会在停顿 1.2 秒后发送；手动编辑或离开输入框会暂停发送。下一条指令需要再次开启输入法语音。",
+  "Uses the saved model service: {provider}. Save voice settings, then use the microphone in the command bar.":
+    "使用已保存的模型服务：{provider}。保存语音设置后，点击指令栏的麦克风开始。",
+  "Starts the selected model service voice session when AnyDive opens. Audio and screen sharing follow that service's settings.":
+    "启动 AnyDive 时开启模型服务的语音会话。声音和屏幕共享按该服务的设置处理。",
+  "Start with the mic. Speaking pauses actions. Speech goes to OpenAI for separately billed transcription.":
+    "点击麦克风开始，说话可以暂停操作。语音发送至 OpenAI 转写，单独计费。",
+  "Set up each section separately. You can test speech before adding a model key.":
+    "各项分别设置。还没配置模型 Key，也可以先试说。",
+  "Model service, voice input and permissions have separate settings.":
+    "模型服务、语音输入和权限分别设置。",
+  "Key changes saved securely. You can finish model setup later.":
+    "Key 已加密保存，模型可以稍后继续配置。",
+  "Key changes could not be saved. They remain in Model service; save them before restarting. {error}":
+    "Key 保存失败，输入内容仍保留在“模型服务”中，请保存成功后再重启。{error}",
+  "Test speech": "试说",
+  "Stop test": "停止试说",
+  "Try speaking here. This test shows captions and never runs commands.":
+    "试说只显示识别文字，不会执行指令。",
+  "Speak after starting your input method": "开启输入法语音后，在此试说",
+  "Starting speech test…": "正在启动试说…",
+  "Speech recognized. This test does not run commands.":
+    "已识别到文字，试说不会执行指令。",
+  "Receiving speech…": "正在接收识别文字…",
+  "Microphone started. Say a sentence and check the captions below.":
+    "麦克风已启动，说一句话，看看下方是否出现文字。",
+  "Speech test finished. No commands were run.": "试说结束，没有执行指令。",
+  "No transcript received. Check microphone access and the selected speech source.":
+    "没有收到识别文字，请检查麦克风权限和所选语音来源。",
+  "Speak into the test field. Confirm candidates with Enter; no command will run.":
+    "请对着试说输入框说话，按回车确认候选文字，不会执行指令。",
+  "Start voice input from your input method, then return to the test field before speaking. Confirm candidates with Enter; no command will run.":
+    "请从输入法开启语音，回到试说输入框后再说话。按回车确认候选文字，不会执行指令。",
+  "Checking speech support on this Mac…": "正在检查这台 Mac 的语音支持…",
+  "This Mac does not support this recognition language. Choose another language.":
+    "这台 Mac 不支持所选识别语言，请更换语言。",
+  "This language needs Apple online recognition on this Mac. Enable it below, or choose another speech source.":
+    "这台 Mac 无法离线识别所选语言，可以允许 Apple 在线识别，或更换语音来源。",
+  "Recognition language: {language}. Use Test speech to check the microphone and captions.":
+    "识别语言：{language}。点击“试说”，检查收音和识别文字。",
+  "Could not check Apple Speech on this Mac.":
+    "无法读取这台 Mac 的 Apple 语音支持信息。",
+  "Choose a recognition language.": "请选择识别语言。",
+  "Listening with Apple Speech (online allowed)…":
+    "Apple 语音识别中（已允许在线识别）…",
+  "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language.":
+    "请在系统设置 → 键盘中开启听写，并下载所选听写语言。",
+  "The Apple speech service disconnected. Check Dictation and its language in System Settings, then restart voice input. If local recognition remains unavailable, you can allow Apple online recognition in Voice input settings.":
+    "Apple 语音服务已断开。请检查系统设置中的听写及语言，然后重新开启语音。若本地识别仍不可用，可在“语音输入”中允许 Apple 在线识别。",
+  "Apple Speech is still finishing the previous recording. Stop voice input, wait a moment and try again.":
+    "Apple 仍在处理上一段录音，请停止语音，稍候重试。",
+  "Text received. Review it and press Send.": "已收到文字，请检查后点击发送。",
+  "Voice activation timed out. Return to the command field and start again.":
+    "等待启动语音超时，请回到指令框后重新开启。",
+  "Start {method} here. Received text appears in captions for review; press Send when it is ready.":
+    "请在此启动{method}，收到的文字会显示在字幕中，检查后点击发送。",
+  "macOS streaming speech": "macOS 流式语音",
+  "Streaming speech + live captions": "流式语音 + 实时字幕",
+  "Input method + live captions": "输入法监听 + 实时字幕",
+  "Allow Apple online recognition when on-device recognition is unavailable":
+    "本机识别不可用时，允许使用 Apple 在线识别",
+  "Online recognition sends audio to Apple. By default, voice recognition stays on this Mac. Recognized commands still use your selected model connection. Automatic language uses the Mac's locale; select Chinese explicitly for Chinese dictation.":
+    "在线识别会把音频发送给 Apple。默认仅在本机识别；识别后的指令仍使用已选择的模型连接。语言选“自动”时使用 Mac 的地区语言；中文听写建议明确选择中文。",
+  "Live captions, automatic sentence submission and interruption while tasks run. Uses Apple Speech with microphone and speech recognition permissions; no separate voice API key.":
+    "实时字幕、断句后自动提交，任务执行中也能继续听并打断。使用 Apple 系统语音识别，需要麦克风与语音识别权限，无需单独的语音 API Key。",
+  "The mic button pauses the task and listens to input method text. Composing text appears as captions; committed text sends automatically. Editing or changing focus pauses submission. Audio is handled by your input method.":
+    "点击麦克风会暂停任务并监听输入法文字，组合输入显示为临时字幕，文字上屏并稳定后自动提交。手动编辑或切换焦点会暂停提交；音频由输入法处理。",
+  "Switch to {method} and configure its voice shortcut below. AnyDive shows captions as the input method writes text, then sends committed text after a 1.2-second pause. Partial captions depend on the input method. Listening ends when focus leaves the command field; start voice again for another instruction.":
+    "先切换到{method}，在下方配置其语音快捷键。输入法写入的文字会实时显示为字幕，上屏并稳定 1.2 秒后自动提交。能否提供临时字幕取决于输入法；指令框失去焦点即结束监听，下一条指令需再次启动语音。",
+  "Listening to {method}. Captions update here; committed text sends after a 1.2-second pause. Start voice again for the next instruction.":
+    "正在监听{method}。字幕随识别更新，上屏并稳定 1.2 秒后自动提交；下一条指令请再次启动语音。",
+  "Use {method}’s voice shortcut here. Captions update as text arrives; committed text sends after a 1.2-second pause.":
+    "请在此使用{method}的语音快捷键。字幕随写入更新，上屏并稳定 1.2 秒后自动提交。",
+  "Dictation paused. Review the text or start voice input again.":
+    "听写已暂停。可检查文字后发送，或重新启动语音。",
+  "Send or clear the existing text before starting input method voice.":
+    "请先发送或清空已有文字，再启动输入法语音。",
+  "Preparing macOS streaming voice…": "正在准备 macOS 流式语音…",
+  "Listening on this Mac…": "正在本机监听…",
+  "Listening with Apple online recognition…": "正在使用 Apple 在线语音识别…",
+  "Allow Speech Recognition for AnyDive in System Settings → Privacy & Security, then try again.":
+    "请在“系统设置 → 隐私与安全性 → 语音识别”中允许 AnyDive，再试一次。",
+  "Apple Speech does not support the selected language. Choose another language in Settings.":
+    "Apple 语音识别不支持当前语言，请在设置中选择其他语言。",
+  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings, or explicitly allow Apple online recognition in AnyDive Settings.":
+    "当前语言或 Mac 不支持本机识别。请在系统设置中启用听写并下载对应语言，或在 AnyDive 设置中明确允许 Apple 在线识别。",
+  "Apple Speech is unavailable. Check Dictation and its language in System Settings, then try again.":
+    "Apple 语音识别暂不可用，请检查系统设置中的听写与语言后重试。",
+  "Apple speech recognition failed. Please restart voice input.":
+    "Apple 语音识别失败，请重新启动语音输入。",
+  "Apple speech recognition timed out. Please restart voice input.":
+    "Apple 语音识别超时，请重新启动语音输入。",
+  "Speech recognition permission timed out. Start voice input again.":
+    "等待语音识别权限超时，请重新启动语音输入。",
+  "Speech is too long. Please pause between instructions.":
+    "连续语音过长，请在指令之间稍作停顿。",
+  "Voice shortcut (optional)": "输入法语音快捷键（可选）",
+  "AnyDive voice shortcut": "AnyDive 统一语音快捷键",
+  "Ctrl+Shift+S or F2": "Ctrl+Shift+S 或 F2",
+  "Enter the shortcut configured in your system or input method. The mic button sends it after focusing this field. For a double Fn/Globe press, use your keyboard. Leave blank for manual activation.":
+    "填写系统或输入法中已设置的语音快捷键。点击麦克风后会先聚焦指令框，再发送此组合键。双击 Fn/地球键请手动操作；留空则手动触发语音。",
+  "Open the command field and start the selected voice input from any app. Save to apply; leave blank to disable. Use a different shortcut from the input method.":
+    "在其他应用中也可打开指令框并启动所选语音输入。保存后生效，留空禁用。此快捷键应与输入法自己的快捷键不同。",
+  "Enter a voice shortcut such as Ctrl+Shift+S or F2.":
+    "请填写语音快捷键，例如 Ctrl+Shift+S 或 F2。",
+  "This shortcut is reserved for the AnyDive command bar.":
+    "此快捷键已保留给 AnyDive 指令栏，请使用其他组合键。",
+  "Allow Accessibility before using a configured voice shortcut.":
+    "请先授予辅助功能权限，再使用已配置的语音快捷键。",
+  "This voice shortcut is in use. Choose another shortcut.":
+    "此语音快捷键已被占用，请换一个组合键。",
+  "Use different shortcuts for AnyDive and the input method to avoid triggering a loop.":
+    "AnyDive 与输入法请使用不同快捷键，避免循环触发。",
+  "Voice shortcut sent to {method}. Finish dictating, review the text, then send.":
+    "已向{method}发送语音快捷键。结束听写后检查文字，再发送。",
+  "Switch to {method}, then use its voice shortcut in the command field. Voice availability depends on your installed version and OS. Configure its voice shortcut below to trigger it from AnyDive. Switch input methods yourself.":
+    "先切换到{method}。语音功能取决于已安装的版本和操作系统。在下方填写其语音快捷键后，可由 AnyDive 触发语音；输入法仍需手动切换。",
+  "Saved keys": "已保存的 Key",
+  "Saved key": "已保存的 Key",
+  "Add a new key…": "添加新 Key…",
+  "Key name": "Key 名称",
+  "For example: personal or work": "例如：个人、工作",
+  "Remove this key": "删除此 Key",
+  "Paste an API key": "粘贴 API Key",
+  "Choose a key or add another for this model. Changes apply when saved.":
+    "同一模型可选择不同 Key，也可添加新 Key。点击保存后生效。",
+  "The environment key is active. Relaunch without that variable to switch saved keys.":
+    "当前使用环境变量中的 Key。移除该环境变量并重启后，可切换已保存的 Key。",
+  "This saved key is unavailable for this connection. Choose a key again.":
+    "此 Key 不适用于当前连接，请重新选择。",
+  "Remove or replace a key, not both.": "请先完成删除，再添加新 Key。",
+  "Choose the key to remove.": "请选择要删除的 Key。",
+  "Keys stay bound to their saved URL. Choose or add a key for this URL; automatic listening is off.":
+    "Key 保留并绑定原接口地址。请为当前地址选择或添加 Key；自动监听已关闭。",
+  "Before desktop tasks, enable Accessibility and Screen Recording for AnyDive in System Settings. This reminder appears once.":
+    "使用桌面任务前，请在系统设置中为 AnyDive 开启“辅助功能”和“屏幕录制”权限。此提醒仅显示一次。",
+  "Configure permissions ↗": "配置权限 ↗",
+  Later: "稍后",
+  "Input method": "输入法",
+  "System or other input method": "系统或其他输入法",
+  "WeChat Input": "微信输入法",
+  "Sogou Input": "搜狗输入法",
+  "iFlytek Input": "讯飞输入法",
+  "Baidu Input": "百度输入法",
+  "Windows voice typing": "Windows 语音键入",
+  "Switch to this input method automatically on macOS":
+    "在 macOS 上自动切换到所选输入法",
+  "Review text before sending": "检查文字后再点击发送",
+  "Saved separately for each input method. Pasted or manually edited text always waits for Send. Captions depend on what the input method writes into this field.":
+    "每个输入法分别保存。粘贴或手动修改的文字需要点击发送。字幕取决于输入法实际写入此框的文字。",
+  "Start {method} voice input in the command field. Captions follow its text; press Send after reviewing. Start voice again for another instruction.":
+    "在指令框开启{method}的语音输入。字幕跟随文字更新，检查后点击发送；下一条指令再次启动语音。",
+  "Choose {method} and configure its voice shortcut below. On macOS, automatic switching uses enabled keyboard input sources. Captions follow the input method; committed text sends after a 1.2-second pause. Start voice again for another instruction.":
+    "选择{method}并在下方填写它的语音快捷键。macOS 可自动切换到已启用的输入法。字幕跟随输入法更新，正式上屏的文字稳定 1.2 秒后发送；下一条指令再次启动语音。",
+  "Start {method} voice input from its menu or shortcut, then return here before speaking. Captions update as text arrives; committed text sends after a 1.2-second pause.":
+    "从菜单或快捷键开启{method}的语音输入，说话前回到此框。字幕跟随文字更新，正式上屏后稳定 1.2 秒发送。",
+  "Enable {method} in macOS Keyboard → Input Sources, then try again.":
+    "请先在 macOS“键盘 → 输入法”中添加并启用{method}，再重新开始。",
+  "Could not switch input method. Select it in the macOS menu bar, or disable automatic switching in AnyDive Settings.":
+    "无法切换输入法。请在 macOS 菜单栏手动选择，或在 AnyDive 设置中关闭自动切换。",
+  "Switch to {method}, then use its voice shortcut in the command field. Voice availability depends on your installed version and OS. AnyDive does not start this input method automatically.":
+    "切换到{method}，在指令框中按该输入法的语音快捷键。语音功能取决于已安装的版本和操作系统。AnyDive 不会自动启动该输入法。",
+  "Use {method}’s voice shortcut here. Review the text, then send.":
+    "在这里按{method}的语音快捷键，检查文字后再发送。",
+  "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. Saved keys are encrypted using your system key store.":
+    "DeepSeek 接收文字指令。开启“看屏”后，任务和预览还会发送主屏幕截图。不会发送音频。保存的 Key 使用系统安全存储加密。",
+  "Desktop tasks include screenshots. No audio. Saved keys are encrypted using your system key store.":
+    "桌面任务会发送截图，不发送音频。保存的 Key 使用系统安全存储加密。",
+  "Enter a DeepSeek key in Settings.": "请在设置中输入 DeepSeek Key。",
+  "Connection saved. You can restart and finish permissions later.":
+    "连接配置已保存。可以重启应用后继续完成权限设置。",
+  "Voice input": "语音输入",
+  "Connection's voice service": "当前连接的语音服务",
+  "macOS Dictation": "macOS 系统听写",
+  "System or input method": "系统或输入法语音输入",
+  "Dictate a command": "听写指令",
+  "Text + system dictation": "文字 + 系统听写",
+  "Use the voice service configured for this connection.":
+    "使用当前连接配置的语音服务。",
+  "The mic button pauses the task and focuses the command field. Dictate, review the text, then send. Audio is handled by your system or input method.":
+    "点击麦克风先暂停任务并聚焦指令框。听写完成后，检查文字再发送。语音由系统或输入法处理。",
+  "Dictated text is sent like a typed command. Tasks may send screenshots to the selected provider. System or input method speech may use its own online service.":
+    "听写文字按普通指令发送，任务可能向所选模型发送截图。系统或输入法的语音识别可能使用其在线服务。",
+  "Finish macOS Dictation, review the text, then send.":
+    "结束 macOS 听写后，检查文字再发送。",
+  "Enable Dictation in System Settings → Keyboard, then use its shortcut here. Review the text before sending.":
+    "请在「系统设置 → 键盘」启用听写，再用听写快捷键在此输入。检查文字后再发送。",
+  "Use your system or input method's voice shortcut here. Review the text, then send.":
+    "请使用系统或输入法的语音快捷键在此输入。检查文字后再发送。",
+  "Review the text, then send. Press Esc again to close.":
+    "检查文字后再发送。再按一次 Esc 可关闭。",
+  "Choose a system voice input first.": "请先选择系统或输入法语音输入。",
+  "Dictation was cancelled. Focus the command field and try again.":
+    "听写已取消。请聚焦指令框后重试。",
   Trace: "执行轨迹",
   "Last 32 shown": "仅显示最近 32 轮",
   Answer: "回复",
