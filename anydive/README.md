@@ -79,7 +79,7 @@ Select **Pilot · Vision & voice** in Settings → Connection. Choose a task pro
 
 For voice, choose Apple Speech, OpenAI, OhMyGPT, a compatible Realtime WebSocket base URL, or Off. **Test voice** opens a session without using your microphone. Both OhMyGPT roles use the selected route and one session key. Manual Pilot keys expire on quit. Save the connection, then enable Vision.
 
-**Apple Speech on Mac.** Choose Apple Speech under Voice input, select a language and check support. Grant microphone and speech recognition access when prompted. Recognition stays on device without online fallback. The selected vision provider still receives transcripts and screen images when Vision is enabled.
+**Apple Speech on Mac.** Choose Apple Speech under Voice input, select a language and check support. Grant microphone and speech recognition access when prompted. Offline recognition needs Dictation and the matching language pack in System Settings → Keyboard; **Open Dictation Settings** takes you there. Recognition stays on device by default. If a language pack is unavailable, you can explicitly allow Apple online recognition, which sends audio to Apple. The selected vision provider still receives transcripts and screen images when Vision is enabled.
 
 **Questions and interruptions.** With Vision enabled, Pilot can pause to clarify an ambiguous target. Speak, type or select an answer to resume with a fresh screenshot. Enable spoken replies and choose a reading speed to hear questions and answers. Try interrupting with “Just the title.” If echo cancellation is unavailable, use the speaker button to stop narration before speaking.
 

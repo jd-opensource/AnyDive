@@ -567,6 +567,7 @@ function settings() {
   return {
     showTaskStatus: config.showTaskStatus !== false,
     appleSpeech: mac && config.appleSpeech === true,
+    appleOnline: mac && config.appleOnline === true,
     appleLocale: config.appleLocale || "auto",
     speechRate: require("./mac-narration").speechRate(config.speechRate ?? 1),
     earlyVoice: config.earlyVoice !== false,
@@ -656,6 +657,16 @@ const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
+async function openDictationSettings() {
+  if (!mac) return false;
+  for (const url of require("./mac-speech").macDictationSettingsUrls) {
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch {}
+  }
+  return false;
+}
 ipcMain.handle("permissions", async (event, action) => {
   if (
     action &&
@@ -679,6 +690,11 @@ ipcMain.handle("permissions", async (event, action) => {
     shell.openExternal("ms-settings:privacy-microphone");
   if (action === "help" && linux) openGuide("linux.md");
   return permissionState();
+});
+ipcMain.handle("openDictationSettings", async (event) => {
+  checkBar(event);
+  if (!mac) throw Error("Unavailable");
+  return openDictationSettings();
 });
 ipcMain.handle("testScreen", async () => {
   if (driver.hypr) {
@@ -1772,9 +1788,11 @@ if (mac) {
     if (d.host === "apple") {
       if (!["auto", "zh-CN", "zh-TW", "zh-HK", "en-US"].includes(d.model))
         throw Error("Unsupported language");
-      const info = require("./mac-speech").macSpeechInfo(d.model);
-      if (!info.onDeviceSupported || !info.available)
-        throw Error(tr("On-device speech unavailable."));
+      const { info, error } = require("./mac-speech").appleSpeechReadiness(
+        d.model,
+        d.online === true,
+      );
+      if (error) throw Error(tr(error));
       return info.locale;
     }
     const custom =
@@ -1848,6 +1866,10 @@ ipcMain.handle("save", (_, prefs) => {
     !prefs.remove
   );
   if (mac) {
+    next.appleOnline =
+      typeof prefs.appleOnline === "boolean"
+        ? prefs.appleOnline
+        : config.appleOnline === true;
     next.appleLocale = ["zh-CN", "zh-TW", "zh-HK", "en-US", "auto"].includes(
       prefs.appleLocale,
     )
@@ -2337,9 +2359,10 @@ ipcMain.handle("voice", async (_, automatic = false) => {
     if (apple) {
       let recognizer;
       try {
+        const allowOnline = config.appleOnline === true;
         recognizer = new (require("./mac-speech").MacSpeech)(
           config.appleLocale || "auto",
-          false,
+          allowOnline,
           tr,
         );
         const ready = await recognizer.ready;
@@ -2348,7 +2371,8 @@ ipcMain.handle("voice", async (_, automatic = false) => {
           await vad.close();
           return;
         }
-        if (!ready.onDevice) throw Error(tr("On-device speech unavailable."));
+        if (!allowOnline && !ready.onDevice)
+          throw Error(tr("On-device speech unavailable."));
         dictation = new (require("./native-dictation").NativeDictation)(
           recognizer,
           vad,

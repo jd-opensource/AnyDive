@@ -1,6 +1,10 @@
 const path = require("node:path");
 let binding,
   sequence = 0;
+const macDictationSettingsUrls = [
+  "x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
+  "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",
+];
 function nativeSpeech() {
   if (binding) return binding;
   const ffi = require("koffi");
@@ -48,6 +52,21 @@ function macSpeechInfo(language, native = nativeSpeech()) {
     throw Error("Could not check Apple Speech on this Mac.");
   return JSON.parse(buffer.toString("utf8", 0, size));
 }
+function appleSpeechReadiness(
+  language,
+  allowOnline = false,
+  native = nativeSpeech(),
+) {
+  const info = macSpeechInfo(language, native);
+  const error = !info.supported
+    ? errors.language
+    : !allowOnline && !info.onDeviceSupported
+      ? errors["on-device"]
+      : !info.available
+        ? errors.unavailable
+        : "";
+  return { info, error };
+}
 function macSpeechRomanize(text, native) {
   if (typeof text !== "string" || !text.trim()) return [];
   try {
@@ -72,7 +91,7 @@ const errors = {
   language:
     "Apple Speech does not support the selected language. Choose another language in Settings.",
   "on-device":
-    "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings.",
+    "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings, or allow Apple online recognition in AnyDive Settings.",
   unavailable:
     "Apple Speech is unavailable. Check Dictation and its language in System Settings, then try again.",
   overflow: "Audio processing fell behind. Microphone stopped.",
@@ -86,10 +105,14 @@ function recognitionError(event, translate = (s) => s) {
   const has = (domain, codes) =>
     detail.some((e) => e.domain === domain && codes.includes(e.code));
   let message = errors[event.code] || errors.recognition;
-  if (has("kLSRErrorDomain", [102])) message = errors["on-device"];
+  if (has("kLSRErrorDomain", [102]))
+    message =
+      event.localOnly === false ? errors.unavailable : errors["on-device"];
   else if (has("kLSRErrorDomain", [201]))
     message =
-      "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language.";
+      event.localOnly === false
+        ? "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language."
+        : "Turn on Dictation in System Settings → Keyboard, download the selected dictation language, or allow Apple online recognition in AnyDive Settings.";
   else if (has("kAFAssistantErrorDomain", [1700])) message = errors.permission;
   else if (has("kAFAssistantErrorDomain", [1101, 1107]))
     message =
@@ -210,5 +233,7 @@ module.exports = {
   speechLocale,
   recognitionError,
   macSpeechInfo,
+  appleSpeechReadiness,
+  macDictationSettingsUrls,
   macSpeechRomanize,
 };

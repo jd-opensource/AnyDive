@@ -368,6 +368,25 @@
                     id="customPilotKey"
                 /></label>
               </div>
+              <div id="appleSpeechFields" hidden>
+                <p id="appleSpeechHint">
+                  On-device recognition needs Dictation and the matching
+                  language pack in System Settings → Keyboard.
+                </p>
+                <button id="openDictationSettings" type="button">
+                  Open Dictation Settings…
+                </button>
+                <label class="row" id="appleOnlineRow"
+                  ><span id="appleOnlineLabel"
+                    >Allow Apple online recognition when on-device speech is
+                    unavailable</span
+                  ><input type="checkbox" id="appleOnline"
+                /></label>
+                <p id="appleOnlineDetail">
+                  Online recognition sends audio to Apple. Turn this off to
+                  recognize only on this Mac.
+                </p>
+              </div>
               <label class="pilotKey" id="officialVoiceField"
                 ><span>OpenAI API key</span
                 ><input

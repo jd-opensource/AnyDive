@@ -483,6 +483,7 @@ $("checkPilotVoice").onclick = async () => {
       host: $("voiceHost").value,
       line: $("gatewayLine").value,
       model: $("voiceChoice").value,
+      online: appleSpeech() && $("appleOnline").checked,
       ...(customSpeech() ? customSpeechSelection() : {}),
       key: appleSpeech()
         ? ""
@@ -497,9 +498,11 @@ $("checkPilotVoice").onclick = async () => {
     if (version === voiceVersion)
       el.textContent =
         (appleSpeech()
-          ? zh
-            ? "本机支持 · "
-            : "Available locally · "
+          ? tr(
+              $("appleOnline").checked
+                ? "Online fallback available"
+                : "Available locally",
+            ) + " · "
           : zh
             ? "已连接 · "
             : "Connected · ") + host;
@@ -588,8 +591,9 @@ function initPilotModels() {
   $("voiceBase").value = prefs.customPilotVoice?.base || "";
   $("voiceManual").value = prefs.customPilotVoice?.model || "";
   $("voiceHost").querySelector('[value="apple"]').textContent = zh
-    ? "Apple 本机语音"
-    : "Apple Speech · local";
+    ? "Apple 语音"
+    : "Apple Speech";
+  $("appleOnline").checked = prefs.appleOnline === true;
   $("speechRate").value = String(prefs.speechRate || 1);
   $("rateLabel").textContent = zh ? "朗读速度" : "Reading speed";
   $("voiceHost").value = !prefs.deepseekRealtime
@@ -618,6 +622,20 @@ function renderPilotModels() {
   $("visionManualRow").hidden = $("visionChoice").value !== "*";
   $("customVoiceFields").hidden = !customSpeech();
   $("voiceCheckRow").hidden = !realtimeSpeech();
+  $("appleSpeechFields").hidden = !appleSpeech();
+  const appleOnline = appleSpeech() && $("appleOnline").checked;
+  if (appleSpeech()) {
+    $("appleSpeechHint").textContent = tr(
+      "On-device recognition needs Dictation and the matching language pack in System Settings → Keyboard.",
+    );
+    $("openDictationSettings").textContent = tr("Open Dictation Settings…");
+    $("appleOnlineLabel").textContent = tr(
+      "Allow Apple online recognition when on-device speech is unavailable",
+    );
+    $("appleOnlineDetail").textContent = tr(
+      "Online recognition sends audio to Apple. Turn this off to recognize only on this Mac.",
+    );
+  }
   const line =
     $("gatewayLine").value === "direct"
       ? "api.ohmygpt.com"
@@ -647,9 +665,11 @@ function renderPilotModels() {
       ? "测试语音"
       : "Test voice";
   $("voiceURL").textContent = appleSpeech()
-    ? zh
-      ? "仅本机转写 · 无需语音密钥"
-      : "On device · No speech key"
+    ? tr(
+        appleOnline
+          ? "Apple speech · online allowed · No speech key"
+          : "Apple speech · on device · No speech key",
+      )
     : gatewaySelected()
       ? line
       : customSpeech()
@@ -684,9 +704,7 @@ function renderPilotModels() {
       ? readyText
       : optionalText;
   $("voiceInfo").textContent = appleSpeech()
-    ? zh
-      ? "本地实时字幕"
-      : "Local live captions"
+    ? tr(appleOnline ? "Live captions · online allowed" : "Local live captions")
     : !realtimeSpeech()
       ? zh
         ? "仅打字"
@@ -750,6 +768,26 @@ $("voiceHost").onchange = () => {
   $("autoListen").checked = false;
   fillVoice();
   refreshVoice();
+};
+$("appleOnline").onchange = () => {
+  voiceVersion++;
+  $("voiceResult").textContent = "";
+  $("voiceResult").dataset.error = "";
+  $("checkPilotVoice").disabled = false;
+  renderPilotModels();
+};
+$("openDictationSettings").onclick = async () => {
+  const button = $("openDictationSettings");
+  button.disabled = true;
+  try {
+    if (!(await anydive.invoke("openDictationSettings")))
+      throw Error("Could not open System Settings.");
+  } catch (e) {
+    $("voiceResult").dataset.error = "true";
+    $("voiceResult").textContent = tr(message(e));
+  } finally {
+    button.disabled = false;
+  }
 };
 $("visionChoice").onchange = renderPilotModels;
 for (const id of ["gatewayLine", "voiceChoice"])
@@ -1598,6 +1636,7 @@ async function save(listen) {
         gatewayLine: $("gatewayLine").value,
         earlyVoice: $("earlyVoice").checked,
         appleSpeech: appleSpeech(),
+        appleOnline: $("appleOnline").checked,
         appleLocale: appleSpeech() ? $("voiceChoice").value : prefs.appleLocale,
         speechRate: Number($("speechRate").value),
         pilotKey: isOtherVision() ? $("pilotKey").value.trim() : "",

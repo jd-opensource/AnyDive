@@ -193,7 +193,30 @@ const korean = {
   "Waiting for reply": "답변 대기 중",
   "Reply by voice or type above": "말하거나 위에 입력하세요",
   "Type your reply above": "위에 답변을 입력하세요",
-  "On-device speech unavailable.": "기기 내 음성 인식을 사용할 수 없습니다.",
+  "Open Dictation Settings…": "받아쓰기 설정 열기…",
+  "On-device recognition needs Dictation and the matching language pack in System Settings → Keyboard.":
+    "기기 내 인식에는 시스템 설정 → 키보드 → 받아쓰기에서 해당 언어를 켜고 다운로드해야 합니다.",
+  "Allow Apple online recognition when on-device speech is unavailable":
+    "기기 내 음성 인식을 사용할 수 없을 때 Apple 온라인 인식 허용",
+  "Online recognition sends audio to Apple. Turn this off to recognize only on this Mac.":
+    "온라인 인식은 오디오를 Apple로 전송합니다. 끄면 이 Mac에서만 인식합니다.",
+  "Apple speech · online allowed · No speech key":
+    "Apple 음성 · 온라인 인식 허용 · 음성 키 필요 없음",
+  "Apple speech · on device · No speech key":
+    "Apple 음성 · 기기 내 인식 · 음성 키 필요 없음",
+  "Live captions · online allowed": "실시간 자막 · 온라인 인식 허용",
+  "Local live captions": "기기 내 실시간 자막",
+  "Available locally": "기기 내 사용 가능",
+  "Online fallback available": "온라인 대체 인식 사용 가능",
+  "Could not open System Settings.": "시스템 설정을 열 수 없습니다.",
+  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings, or allow Apple online recognition in AnyDive Settings.":
+    "이 언어 또는 Mac에서 기기 내 인식을 사용할 수 없습니다. 시스템 설정에서 받아쓰기를 켜고 해당 언어를 다운로드하거나 AnyDive 설정에서 Apple 온라인 인식을 허용하세요.",
+  "Turn on Dictation in System Settings → Keyboard, download the selected dictation language, or allow Apple online recognition in AnyDive Settings.":
+    "시스템 설정 → 키보드에서 받아쓰기를 켜고 해당 언어를 다운로드하거나 AnyDive 설정에서 Apple 온라인 인식을 허용하세요.",
+  "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language.":
+    "시스템 설정 → 키보드에서 받아쓰기를 켜고 해당 언어를 다운로드하세요.",
+  "On-device speech unavailable.":
+    "이 언어 또는 Mac에서 기기 내 음성 인식을 사용할 수 없습니다. 시스템 설정에서 받아쓰기를 켜고 언어를 다운로드하거나 AnyDive에서 Apple 온라인 인식을 허용하세요.",
   "Speech playback failed.": "음성 재생에 실패했습니다.",
   "Preparing Apple Speech…": "Apple 음성 인식 준비 중…",
   "Show task status in menu bar": "메뉴 막대에 작업 상태 표시",
@@ -788,20 +811,37 @@ const simplifiedChinese = {
     "Apple 语音暂不可用，请检查系统听写设置。",
   "Apple speech recognition failed. Please restart voice input.":
     "Apple 语音识别失败，请重新开启麦克风。",
-  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings.":
-    "设备不支持此语言的本地识别，请在系统设置中启用听写并下载对应语言。",
+  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings, or allow Apple online recognition in AnyDive Settings.":
+    "设备不支持此语言的本地识别，请在系统设置中启用听写并下载对应语言，或在 AnyDive 设置中允许 Apple 在线识别。",
+  "Turn on Dictation in System Settings → Keyboard, download the selected dictation language, or allow Apple online recognition in AnyDive Settings.":
+    "请在系统设置 → 键盘中开启听写并下载对应语言，或在 AnyDive 设置中允许 Apple 在线识别。",
   "Speech recognition permission timed out. Start voice input again.":
     "语音识别权限请求超时，请重新开启麦克风。",
   "The Apple speech service disconnected. Check Dictation and its language in System Settings, then restart voice input.":
     "Apple 语音服务已断开，请检查听写设置并重新开启麦克风。",
   "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language.":
     "请在系统设置 → 键盘中打开听写并下载对应语言。",
+  "Open Dictation Settings…": "打开听写设置…",
+  "On-device recognition needs Dictation and the matching language pack in System Settings → Keyboard.":
+    "离线识别需在系统设置 → 键盘 → 听写中开启并下载对应语言包。",
+  "Allow Apple online recognition when on-device speech is unavailable":
+    "本机语音包不可用时，允许 Apple 在线识别",
+  "Online recognition sends audio to Apple. Turn this off to recognize only on this Mac.":
+    "在线识别会将音频发送给 Apple；关闭后仅在本机识别。",
+  "Apple speech · online allowed · No speech key":
+    "允许在线识别 · 无需语音密钥",
+  "Apple speech · on device · No speech key": "仅本机转写 · 无需语音密钥",
+  "Live captions · online allowed": "实时字幕 · 允许在线识别",
+  "Local live captions": "本地实时字幕",
+  "Available locally": "本机支持",
+  "Online fallback available": "在线识别可用",
+  "Could not open System Settings.": "无法打开系统设置。",
   Speaking: "朗读中",
   "Waiting for reply": "等待回答",
   "Reply by voice or type above": "可以直接说，也可以在上方输入",
   "Type your reply above": "在上方输入回答",
   "On-device speech unavailable.":
-    "此语言暂不支持本机识别。请在系统设置中打开听写并安装对应语言。",
+    "此语言或 Mac 暂不支持本机识别。请在系统设置中打开听写并安装对应语言，或在 AnyDive 中允许 Apple 在线识别。",
   "Speech playback failed.": "朗读失败，请检查系统语音和音频输出。",
   "Preparing Apple Speech…": "正在准备 Apple 语音…",
   "Show task status in menu bar": "在菜单栏显示任务状态",
@@ -1181,7 +1221,31 @@ const traditionalChinese = {
   "Waiting for reply": "等待回答",
   "Reply by voice or type above": "直接說或在上方輸入",
   "Type your reply above": "在上方輸入回答",
-  "On-device speech unavailable.": "無法在此裝置辨識此語言。",
+  "Open Dictation Settings…": "開啟聽寫設定…",
+  "On-device recognition needs Dictation and the matching language pack in System Settings → Keyboard.":
+    "離線辨識需在系統設定 → 鍵盤 → 聽寫中開啟並下載對應語言套件。",
+  "Allow Apple online recognition when on-device speech is unavailable":
+    "本機語音套件無法使用時，允許 Apple 線上辨識",
+  "Online recognition sends audio to Apple. Turn this off to recognize only on this Mac.":
+    "線上辨識會將音訊傳送給 Apple；關閉後僅在本機辨識。",
+  "Apple speech · online allowed · No speech key":
+    "允許線上辨識 · 無須語音金鑰",
+  "Apple speech · on device · No speech key": "僅本機轉寫 · 無須語音金鑰",
+  "Live captions · online allowed": "即時字幕 · 允許線上辨識",
+  "Local live captions": "本機即時字幕",
+  "Available locally": "本機支援",
+  "Online fallback available": "線上辨識可用",
+  "Could not open System Settings.": "無法開啟系統設定。",
+  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings, or allow Apple online recognition in AnyDive Settings.":
+    "此語言或 Mac 不支援本機辨識。請在系統設定中開啟聽寫並下載對應語言，或在 AnyDive 設定中允許 Apple 線上辨識。",
+  "Turn on Dictation in System Settings → Keyboard, download the selected dictation language, or allow Apple online recognition in AnyDive Settings.":
+    "請在系統設定 → 鍵盤中開啟聽寫並下載對應語言，或在 AnyDive 設定中允許 Apple 線上辨識。",
+  "On-device recognition is unavailable for this language or Mac. Enable Dictation and download its language in System Settings.":
+    "此語言或 Mac 不支援本機辨識。請在系統設定中開啟聽寫並下載對應語言。",
+  "Turn on Dictation in System Settings → Keyboard, then download the selected dictation language.":
+    "請在系統設定 → 鍵盤中開啟聽寫並下載對應語言。",
+  "On-device speech unavailable.":
+    "此語言或 Mac 暫不支援本機辨識。請在系統設定中開啟聽寫並安裝對應語言，或在 AnyDive 中允許 Apple 線上辨識。",
   "Speech playback failed.": "朗讀失敗。",
   "Preparing Apple Speech…": "正在準備 Apple 語音…",
   "Show task status in menu bar": "在選單列顯示任務狀態",

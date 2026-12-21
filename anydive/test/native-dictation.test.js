@@ -5,6 +5,8 @@ const {
   MacSpeech,
   speechLocale,
   macSpeechInfo,
+  appleSpeechReadiness,
+  macDictationSettingsUrls,
   macSpeechRomanize,
   recognitionError,
 } = require("../app/mac-speech");
@@ -312,6 +314,34 @@ test("native consent failure rejects startup without leaving a poller running", 
   assert.equal(speech.closed, true);
 });
 
+test("online fallback accepts a ready event without on-device support", async (t) => {
+  let opened;
+  const events = [
+    {
+      type: "ready",
+      locale: "zh-CN",
+      onDevice: false,
+      supportsOnDevice: false,
+    },
+  ];
+  const speech = new MacSpeech("zh-CN", true, (s) => s, {
+    open(...args) {
+      opened = args;
+    },
+    close() {},
+    read(_, out) {
+      const event = events.shift();
+      return event ? out.write(JSON.stringify(event)) : 0;
+    },
+  });
+  t.after(() => speech.close());
+  speech.drain();
+  const ready = await speech.ready;
+  assert.equal(opened[2], false);
+  assert.equal(ready.onDevice, false);
+  assert.equal(ready.supportsOnDevice, false);
+});
+
 test("cancel while waiting for native permission settles startup immediately", async () => {
   let closes = 0;
   const speech = new MacSpeech("zh", false, (s) => s, {
@@ -371,8 +401,8 @@ test("PCM racing an early native final is retried on the next recognition part",
 test("Apple errors report the native cause and useful recovery steps in Chinese", () => {
   const tr = (s) => require("../app/i18n").translate("zh-Hans", s);
   for (const [domain, code, expected] of [
-    ["kLSRErrorDomain", 102, /本地|离线|设备|下载/],
-    ["kLSRErrorDomain", 201, /听写/],
+    ["kLSRErrorDomain", 102, /本地识别.*在线识别/],
+    ["kLSRErrorDomain", 201, /听写.*在线识别/],
     ["kAFAssistantErrorDomain", 1700, /语音识别/],
     ["kAFAssistantErrorDomain", 1101, /断开/],
     ["kAFAssistantErrorDomain", 1107, /断开/],
@@ -410,4 +440,62 @@ test("speech capability lookup maps the language without opening a recognition s
   });
   assert.equal(info.onDeviceSupported, false);
   assert.deepEqual(info.languages, ["zh-CN"]);
+});
+
+test("speech readiness distinguishes local-only and allowed online fallback", () => {
+  const native = (value) => ({
+    info(_, buffer) {
+      return buffer.write(JSON.stringify(value));
+    },
+  });
+  const localUnavailable = native({
+    supported: true,
+    onDeviceSupported: false,
+    available: true,
+    locale: "zh-CN",
+  });
+  assert.match(
+    appleSpeechReadiness("zh-CN", false, localUnavailable).error,
+    /On-device recognition/,
+  );
+  const online = appleSpeechReadiness("zh-CN", true, localUnavailable);
+  assert.equal(online.error, "");
+  assert.equal(online.info.locale, "zh-CN");
+  assert.match(
+    appleSpeechReadiness(
+      "xx",
+      false,
+      native({
+        supported: false,
+        onDeviceSupported: false,
+        available: false,
+        locale: "xx",
+      }),
+    ).error,
+    /does not support/,
+  );
+  assert.match(
+    appleSpeechReadiness(
+      "zh-CN",
+      true,
+      native({
+        supported: true,
+        onDeviceSupported: false,
+        available: false,
+        locale: "zh-CN",
+      }),
+    ).error,
+    /unavailable/,
+  );
+});
+
+test("macOS Dictation settings link prefers the modern Keyboard pane and keeps a legacy fallback", () => {
+  assert.match(
+    macDictationSettingsUrls[0],
+    /^x-apple\.systempreferences:com\.apple\.Keyboard-Settings\.extension/,
+  );
+  assert.match(
+    macDictationSettingsUrls[1],
+    /^x-apple\.systempreferences:com\.apple\.preference\.keyboard/,
+  );
 });

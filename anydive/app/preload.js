@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld("anydive", {
         "localSetup",
         "localGuide",
         "permissions",
+        "openDictationSettings",
         "testScreen",
         "getKey",
       ].includes(name)

@@ -649,6 +649,37 @@ footer button {
 .voiceCard {
   --accent: light-dark(#007767, #65decb);
 }
+#appleSpeechFields {
+  margin-top: 8px;
+}
+#appleSpeechFields p {
+  margin: 5px 0;
+}
+#openDictationSettings {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+#openDictationSettings:hover {
+  background: none;
+  text-decoration: underline;
+}
+#appleOnlineRow {
+  margin-top: 8px;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink);
+}
+#appleOnline {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+}
+#appleOnlineDetail {
+  margin-top: 3px;
+}
 .modelHeading {
   display: flex;
   align-items: center;
