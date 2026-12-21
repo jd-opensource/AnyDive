@@ -6,15 +6,15 @@ Use an Android 13+ test phone on the same trusted LAN as your Mac. The phone sha
 
 **Start in read-only mode.** Once you enable device control, the agent can act across apps. Fast mode uses the latest screenshot for ordinary navigation and may miss a target while the screen changes. Explicit requests to send messages or monitor and reply can send without further confirmation and overwrite existing drafts. Use a test account. Stopping a task cannot undo actions already taken.
 
-**Testing this branch.** If you have checked out this branch, skip the preview clone command below. Install or update the Python dependencies in the repository root, run `make phone-vision`, then build the APK with `make phone-apk` from the same checkout. Local builds and preview builds have different signatures and cannot replace each other in place. The voice, recipient, draft and screen recovery changes below require the matching client and backend.
+**Upgrading from 0.1.15.** You can install this APK over the previous official preview. Stop sharing and shut down the old backend. Follow the steps below in a new directory to install the 0.1.16 dependencies, build the Vision helper and pair again. Speech segmentation, recipient review, draft protection and brief screen recovery require the matching app and backend.
 
 ## Set up the Mac
 
-Use Python 3.11+, Swift from Xcode Command Line Tools and OpenSSL with support for `req -addext`. For a new installation, get the backend source that matches the preview APK.
+Use Python 3.11+, Swift from Xcode Command Line Tools and OpenSSL with support for `req -addext`. Get the backend source that matches the preview APK.
 
 ```sh
-GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch android-v0.1.15-preview.1 https://github.com/jd-opensource/AnyDive.git AnyDive-Phone
-cd AnyDive-Phone
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch android-v0.1.16-preview.1 https://github.com/jd-opensource/AnyDive.git AnyDive-Phone-0.1.16
+cd AnyDive-Phone-0.1.16
 ```
 
 Run the following commands from the repository root.
@@ -30,7 +30,7 @@ Set `OPENAI_API_KEY` on the Mac or point `ANYDIVE_KEY_FILE` to a private key fil
 
 ## Install the Android app
 
-Download `AnyDive-0.1.15-android.apk` and `SHA256SUMS.txt` from [Android 0.1.15 Preview 1](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.15-preview.1). On the Mac, run `shasum -a 256 -c SHA256SUMS.txt` in the folder containing both files. After it reports `OK`, transfer the APK to your test phone and install it.
+Download `AnyDive-0.1.16-android.apk` and `SHA256SUMS.txt` from [Android 0.1.16 Preview 1](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1). On the Mac, run `shasum -a 256 -c SHA256SUMS.txt` in the folder containing both files. After it reports `OK`, transfer the APK to your test phone and install it.
 
 The package is `app.anydive.phone`, separate from the AndroidWorld client. If a local test build with this package name is already installed, its signature differs. Back up any data you need, uninstall the test build, install the preview and pair again.
 

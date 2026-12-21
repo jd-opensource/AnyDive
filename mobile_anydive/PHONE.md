@@ -6,15 +6,15 @@
 
 **先用测试账号。** 默认只读。开启「允许自动操作手机」后，系统可以跨应用点击、滑动、编辑和提交内容。普通导航优先使用最新截图中的坐标，页面切换时可能点偏。明确要求发送或持续自动回复后，普通消息可直接发出，可能覆盖已有草稿。停止共享无法撤回已执行的操作。
 
-**从本分支体验新功能。** 已检出本分支的用户请跳过下面的预览版克隆命令，直接在仓库根目录安装或更新 Python 依赖，运行 `make phone-vision`，再按第 2 节从同一份源码运行 `make phone-apk`。本地测试包和预览版签名不同，无法相互覆盖。下文的语音分段、收件人核对、草稿保护和短暂黑屏恢复需要配套的分支后端和客户端。
+**从 0.1.15 升级。** 官方预览包可以直接覆盖安装。请先停止共享，关闭旧后端，再按下文在新目录安装 0.1.16 的依赖、编译画面识别组件并重新配对。语音分段、收件人核对、草稿保护和短暂黑屏恢复需要配套的客户端和后端。
 
 ## 1. 准备 Mac
 
-使用 Python 3.11+、包含 Swift 编译器的 Xcode 命令行工具，以及支持 `req -addext` 的 OpenSSL。Mac 和手机需连接同一可信局域网。首次使用预览版时，先获取与 APK 配套的后端源码。
+使用 Python 3.11+、包含 Swift 编译器的 Xcode 命令行工具，以及支持 `req -addext` 的 OpenSSL。Mac 和手机需连接同一可信局域网。请获取与 APK 配套的后端源码。
 
 ```sh
-GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch android-v0.1.15-preview.1 https://github.com/jd-opensource/AnyDive.git AnyDive-Phone
-cd AnyDive-Phone
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 --branch android-v0.1.16-preview.1 https://github.com/jd-opensource/AnyDive.git AnyDive-Phone-0.1.16
+cd AnyDive-Phone-0.1.16
 ```
 
 在仓库根目录运行以下命令。
@@ -32,7 +32,7 @@ make phone-vision
 
 ## 2. 安装 Android 客户端
 
-从 [Android 0.1.15 预览版 1](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.15-preview.1) 下载 `AnyDive-0.1.15-android.apk` 和 `SHA256SUMS.txt`。在 Mac 上将两个文件放到同一目录，在该目录执行 `shasum -a 256 -c SHA256SUMS.txt`。看到 `OK` 后，将 APK 传到测试手机并安装。
+从 [Android 0.1.16 预览版 1](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) 下载 `AnyDive-0.1.16-android.apk` 和 `SHA256SUMS.txt`。在 Mac 上将两个文件放到同一目录，在该目录执行 `shasum -a 256 -c SHA256SUMS.txt`。看到 `OK` 后，将 APK 传到测试手机并安装。
 
 包名为 `app.anydive.phone`，与 AndroidWorld 客户端相互独立。若已安装同包名的本地测试版，因签名不同无法直接覆盖。请先备份所需数据，再卸载测试版，安装预览版并重新配对。
 
