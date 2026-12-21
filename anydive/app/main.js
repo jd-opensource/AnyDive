@@ -811,6 +811,7 @@ function clearIdleTaskTimer() {
   idleTimer = null;
 }
 function stop(message = "", settings = false) {
+  driver.endKeyboardWatch?.();
   suspended =
     windows && settings && !busy
       ? (live?.pilot?.suspendedTask() ?? suspended)
@@ -888,6 +889,7 @@ function listeningTip() {
     : tr("AnyDive · Listening");
 }
 function finish(message) {
+  driver.endKeyboardWatch?.();
   if (guard.unverified)
     message = tr("No visible change. Check the result before continuing.");
   const last = journal?.current?.events.at(-1)?.state;
@@ -2582,6 +2584,7 @@ async function submit(input, voiceMetrics, earlyResult) {
   if (live?.pilot && !busy && !live.pilot.run) cancel();
   else if (live) live.interrupt();
   else cancel();
+  driver.beginKeyboardWatch?.();
   watchEscape();
   clearTimeout(idleTimer);
   const token = epoch;

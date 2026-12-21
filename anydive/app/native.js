@@ -1,5 +1,9 @@
 const ffi = require("koffi");
-const { windowsTyping, WindowsInputError } = require("./input-guard");
+const {
+  windowsTyping,
+  heldKeypadDigits,
+  WindowsInputError,
+} = require("./input-guard");
 const mac = process.platform === "darwin";
 const keys = {
   enter: [36, 13],
@@ -167,6 +171,7 @@ function windows() {
   const focus = lib.func("int SetForegroundWindow(void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   const injected = new Set();
+  let carried;
   let dragging = false;
   const extended = new Set([33, 34, 35, 36, 37, 38, 39, 40, 46, 91]);
   // INPUT uses a pointer-aligned union on x64 and ARM64.
@@ -249,7 +254,13 @@ function windows() {
       requireDesktop();
       return { x: cursor.readInt32LE(0), y: cursor.readInt32LE(4) };
     },
-    typing: () => windowsTyping(held, injected),
+    beginKeyboardWatch() {
+      carried = heldKeypadDigits(held);
+    },
+    endKeyboardWatch() {
+      carried = undefined;
+    },
+    typing: () => windowsTyping(held, injected, carried),
     physicalClick: () =>
       (!dragging && held(1) < 0) || held(2) < 0 || held(4) < 0,
     mouseButton(p, down) {

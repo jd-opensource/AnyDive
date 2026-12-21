@@ -60,6 +60,39 @@ require.cache[koffi] = {
 };
 const driver = require("../app/native");
 
+test("a keypad digit held before submit cannot immediately pause or re-pause a task", () => {
+  try {
+    down.add(0x69);
+    assert.equal(driver.typing(), true);
+    for (const command of ["submit", "resume"]) {
+      driver.beginKeyboardWatch();
+      assert.equal(driver.typing(), false, command);
+      assert.equal(driver.typing(), false, "next model turn");
+      for (const key of [0x68, 65, 13, 27, 17, 91]) {
+        down.add(key);
+        assert.equal(driver.typing(), true, "new key must interrupt");
+        down.delete(key);
+      }
+      driver.endKeyboardWatch();
+      assert.equal(driver.typing(), true);
+    }
+    driver.beginKeyboardWatch();
+    down.clear();
+    assert.equal(driver.typing(), false);
+    down.add(0x69);
+    assert.equal(driver.typing(), true, "same key pressed again");
+    for (const key of [65, 13, 27, 16, 17, 18, 91]) {
+      down.add(key);
+      driver.beginKeyboardWatch();
+      assert.equal(driver.typing(), true, "held non-keypad key");
+      down.delete(key);
+    }
+  } finally {
+    driver.endKeyboardWatch();
+    down.clear();
+  }
+});
+
 test("failed Windows movement captures native diagnostics without sending a click", () => {
   failMove = true;
   lastError = 87;

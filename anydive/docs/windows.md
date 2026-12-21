@@ -86,4 +86,4 @@ npm.cmd run pack:win:preview
 - `npm.cmd start` runs the source. `dist` produces an unpacked folder, ZIP and installer under `dist`. Close any previous build using that output directory first. Without a signing certificate, artifacts are unsigned.
 - `check` verifies formatting and runs automated tests. `smoke:windows` simulates services or input to test settings, task control, capture, trace and file readback. It cannot establish cloud authorization or microphone quality.
 - `smoke:win32 -- --capture-only` verifies the process and capture of an isolated WinForms window. Omitting `--capture-only` moves the real pointer, clicks the test box, types English and Chinese and verifies that closing the target blocks further input. Use an idle interactive desktop.
-- `dist\windows-preview.3\win-unpacked\AnyDive.exe --check-local-settings` checks local settings and credential readability. Provider access requires an actual request.
+- `dist\windows-preview.4\win-unpacked\AnyDive.exe --check-local-settings` checks local settings and credential readability. Provider access requires an actual request.

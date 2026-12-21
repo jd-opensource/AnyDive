@@ -494,7 +494,16 @@ app
       assert(
         await run('anydive.invoke("permissions").then(p=>p.input==="ready")'),
       );
-      const { typing, focus } = driver;
+      const { typing, focus, beginKeyboardWatch, endKeyboardWatch } = driver;
+      const { heldKeypadDigits, windowsTyping } = loadApp("input-guard");
+      let carried;
+      const stuck = (key) => (key === 0x69 ? -32768 : 0);
+      driver.beginKeyboardWatch = () => {
+        carried = heldKeypadDigits(stuck);
+      };
+      driver.endKeyboardWatch = () => {
+        carried = undefined;
+      };
       const blur = bar.blur;
       try {
         // Reproduce a stale Electron focus flag after Windows focus transfer.
@@ -514,16 +523,18 @@ app
         enter("char");
         await wait(125);
         assert.equal(desktopFrames, 1, "Submit waited for Enter release");
-        driver.typing = typing;
+        driver.typing = () => windowsTyping(stuck, undefined, carried);
         enter("keyUp");
         await until(() =>
           run('!busy && $("answer").textContent==="Desktop seen"'),
         );
         assert.equal(desktopRequests, 2);
         assert.equal(desktopFrames, 2);
+        assert.equal(carried, undefined);
         assert(!bar.isFocused() && bar.isVisible());
         await run('input.value="打开网易邮箱";refresh();$("runTask").click()');
         await until(() => desktopRequests === 3);
+        assert(carried.has(0x69));
         driver.typing = () => true;
         await until(() =>
           run(
@@ -539,6 +550,8 @@ app
         );
         console.log("Enter release, stale focus and actual takeover passed.");
       } finally {
+        driver.beginKeyboardWatch = beginKeyboardWatch;
+        driver.endKeyboardWatch = endKeyboardWatch;
         driver.typing = typing;
         driver.focus = focus;
         bar.blur = blur;

@@ -86,4 +86,4 @@ npm.cmd run pack:win:preview
 - `npm.cmd start` 从源码启动客户端。`npm.cmd run dist` 在 `dist` 目录中生成解压版、ZIP 和安装程序。打包前请退出占用输出目录的旧版本。未配置签名证书时，构建产物不带签名。
 - `check` 运行格式检查和自动化测试。`smoke:windows` 使用模拟输入或服务，覆盖连接设置、任务控制、截图、执行轨迹和结果回读。这些测试不验证云端模型授权或真实麦克风。
 - `smoke:win32 -- --capture-only` 启动独立的 WinForms 窗口并核对进程和截图。移除 `--capture-only` 后，测试会移动真实鼠标、点击测试文本框、输入中英文，并验证关闭窗口后无法继续输入。请在空闲的交互式桌面上运行。
-- `dist\windows-preview.3\win-unpacked\AnyDive.exe --check-local-settings` 仅检查本机配置和凭据读取状态。模型访问权限需通过实际请求验证。
+- `dist\windows-preview.4\win-unpacked\AnyDive.exe --check-local-settings` 仅检查本机配置和凭据读取状态。模型访问权限需通过实际请求验证。

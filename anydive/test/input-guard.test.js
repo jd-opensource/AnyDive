@@ -10,9 +10,21 @@ const {
   alignWindowsPointer,
   PointerAlignmentError,
   windowsTyping,
+  heldKeypadDigits,
 } = require("../app/input-guard");
 
 const point = (x, y = 0) => ({ x, y });
+
+test("a fresh press of a carried keypad digit between keyboard checks interrupts", () => {
+  const state = (key) => (key === 0x60 ? -32768 : 0);
+  const carried = heldKeypadDigits(state);
+  assert.equal(windowsTyping(state, undefined, carried), false);
+  assert.equal(
+    windowsTyping((key) => (key === 0x60 ? -32767 : 0), undefined, carried),
+    true,
+  );
+  assert.equal(windowsTyping(state, undefined, carried), true);
+});
 
 test("Windows gamepad state cannot masquerade as typing or mask real keys", () => {
   const held = new Set();
