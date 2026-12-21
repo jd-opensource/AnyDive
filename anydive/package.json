@@ -12,7 +12,7 @@
     "pack:mac": "node scripts/pack-mac.js",
     "dmg:mac": "node scripts/pack-mac.js --dmg",
     "pack": "electron-builder --dir",
-    "pack:win:preview": "electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.1.0-preview.3 --config.directories.output=dist/windows-preview.3",
+    "pack:win:preview": "electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.1.0-preview.4 --config.directories.output=dist/windows-preview.4",
     "dist": "electron-builder --publish never",
     "smoke": "node scripts/start.js scripts/smoke.js",
     "smoke:win32": "node scripts/start.js scripts/smoke-win32.js",

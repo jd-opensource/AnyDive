@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.3/AnyDive-0.1.0-preview.3-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Preview-2458B5?style=for-the-badge&amp;logoColor=white" alt="Download Windows x64 preview"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.4/AnyDive-0.1.0-preview.4-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Preview-2458B5?style=for-the-badge&amp;logoColor=white" alt="Download Windows x64 preview"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20Preview-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download AnyDive Android preview APK"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Robot%20demos-3454F5?style=for-the-badge" alt="Explore the robot demos"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat%20group-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Join the AnyDive WeChat group"></a>
@@ -54,7 +54,7 @@ AnyDive brings **Computer-Use Agents (CUA)** and **Robot-Use Agents (RUA)** into
 
 | What you want to do | Start here | What you need |
 | --- | --- | --- |
-| **Control your computer by voice in real time**, from quick commands to tasks that span multiple apps | [macOS setup](#anydive-macos) · [Windows preview](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.3) | Apple silicon Mac or Windows 11 x64 |
+| **Control your computer by voice in real time**, from quick commands to tasks that span multiple apps | [macOS setup](#anydive-macos) · [Windows preview](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4) | Apple silicon Mac or Windows 11 x64 |
 | **Control an Android phone by voice or text** | [Android preview](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Mac setup and pairing](mobile_anydive/PHONE_EN.md) | Android 13+ phone and a Mac |
 | **Guide simulated robots by voice** as they reach, grasp and move objects with one or two arms | [RUA ① · LIBERO and RoboDojo](#rua-manipulation) | Linux simulation host and a browser |
 | **Let a robot operate a computer** using a simulated mouse and keyboard, and change its instructions mid-task | [RUA ② · ROSWorld](#rua-computer) | NVIDIA GPU server and a browser |
@@ -271,7 +271,7 @@ Use the `.venv` created above from the repository root. The first command tests 
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>Preview available</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.3">Windows 11 x64 preview</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4">Windows 11 x64 preview</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>

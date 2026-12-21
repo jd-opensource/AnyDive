@@ -306,10 +306,26 @@ function alignWindowsPointer(target, screen, driver, mode, settled) {
   }
 }
 
-function windowsTyping(held, ignored) {
+// Some Windows input sources leave a keypad digit down indefinitely. Only
+// carry those digits across an explicit submission, never shortcut modifiers,
+// Enter, Esc or navigation keys. Do not re-baseline on each model turn.
+function heldKeypadDigits(held) {
+  const digits = new Set();
+  for (let vk = 0x60; vk <= 0x69; vk++) if (held(vk) < 0) digits.add(vk);
+  return digits;
+}
+
+function windowsTyping(held, ignored, carried) {
   for (let vk = 8; vk < 223; vk++) {
-    if (vk >= 0xc3 && vk <= 0xda) continue;
-    if (!ignored?.has(vk) && held(vk) < 0) return true;
+    if ((vk >= 0xc3 && vk <= 0xda) || ignored?.has(vk)) continue;
+    const state = held(vk);
+    if (carried?.has(vk)) {
+      // A release ends the exception. A fresh press bit can also reveal a
+      // release and re-press between polls, but is never required for other keys.
+      if (state < 0 && !(state & 1)) continue;
+      carried.delete(vk);
+    }
+    if (state < 0) return true;
   }
   return false;
 }
@@ -332,4 +348,5 @@ module.exports = {
   PointerAlignmentError,
   alignWindowsPointer,
   windowsTyping,
+  heldKeypadDigits,
 };
