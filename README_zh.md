@@ -11,6 +11,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jd-opensource/AnyDive/releases" title="GitHub 所有版本的发布文件下载总次数，含安装包和校验文件"><img src="https://img.shields.io/github/downloads/jd-opensource/AnyDive/total?label=%E5%8F%91%E5%B8%83%E6%96%87%E4%BB%B6%E4%B8%8B%E8%BD%BD%E9%87%8F&amp;logo=github&amp;logoColor=white&amp;labelColor=151C2C&amp;color=3454F5" alt="发布文件下载量"></a>
+</p>
+
+<p align="center">
   <strong>Any OS. Any device. CUA and RUA. One unified framework.</strong><br>
   用语音实时操作电脑、指挥机器人。执行过程中，随时可以打断、改口或继续。
 </p>

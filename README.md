@@ -11,6 +11,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jd-opensource/AnyDive/releases" title="Downloads of all GitHub release assets, including installers and checksum files"><img src="https://img.shields.io/github/downloads/jd-opensource/AnyDive/total?label=Release%20downloads&amp;logo=github&amp;logoColor=white&amp;labelColor=151C2C&amp;color=3454F5" alt="Release downloads"></a>
+</p>
+
+<p align="center">
   <strong>Any OS. Any device. CUA and RUA. One unified framework.</strong><br>
   Control computers and robots by voice in real time. Interrupt, correct or continue at any point.
 </p>
