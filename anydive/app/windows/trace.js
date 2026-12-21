@@ -13,6 +13,13 @@ function traceEntry(row, key) {
       );
   return {
     frame: row.frame,
+    win32Error:
+      Number.isInteger(row.win32Error) &&
+      row.win32Error > 0 &&
+      row.win32Error <= 0xffffffff
+        ? row.win32Error
+        : undefined,
+    intent: ["task", "redirect"].includes(row.intent) ? row.intent : undefined,
     model: clean(row.model).slice(0, 120),
     state: row.state,
     elapsed: row.elapsed,

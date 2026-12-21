@@ -12,6 +12,7 @@
     "pack:mac": "node scripts/pack-mac.js",
     "dmg:mac": "node scripts/pack-mac.js --dmg",
     "pack": "electron-builder --dir",
+    "pack:win:preview": "electron-builder --win nsis --x64 --publish never --config.extraMetadata.version=0.1.0-preview.3 --config.directories.output=dist/windows-preview.3",
     "dist": "electron-builder --publish never",
     "smoke": "node scripts/start.js scripts/smoke.js",
     "smoke:win32": "node scripts/start.js scripts/smoke-win32.js",
@@ -22,11 +23,6 @@
   },
   "build": {
     "appId": "app.anydive.desktop",
-    "files": [
-      "app/**",
-      "assets/**",
-      "!node_modules/@tesseract.js-data/eng/4.0.0/**"
-    ],
     "npmRebuild": false,
     "mac": {
       "target": [
@@ -52,12 +48,16 @@
       ]
     },
     "win": {
+      "requestedExecutionLevel": "asInvoker",
       "target": [
         "zip",
         "nsis"
       ],
       "files": [
         "app/**",
+        "!app/windows/launch.js",
+        "!app/voice-prefix.js",
+        "!app/controls/windows.js",
         "assets/**",
         "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/@koromix/koffi-darwin-*/**",

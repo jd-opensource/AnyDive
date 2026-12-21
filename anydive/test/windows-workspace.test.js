@@ -13,12 +13,6 @@ const base = endpoint("studio", {});
 const { decision } = require("../app/pilot/session");
 const { parse } = require("../app/pilot/dsl");
 const { traceEntry } = require("../app/windows/trace");
-const {
-  requestedApp,
-  shortcutTarget,
-  activateApp,
-} = require("../app/windows/launch");
-
 test("display trace omits credentials, URLs, images and unrelated response fields", () => {
   const key = randomUUID(),
     extra = randomUUID();
@@ -49,84 +43,6 @@ test("display trace omits credentials, URLs, images and unrelated response field
     assert(!text.includes(value));
   assert.equal(row.commands.split("\n").length, 3);
   assert.equal(row.line, 3);
-});
-
-test("a compound launch requires an explicit leading request and direct shortcut", () => {
-  assert.equal(
-    requestedApp("Open Example Editor and search for sample"),
-    "example editor",
-  );
-  assert.equal(
-    requestedApp("请帮我打开示例编辑器，然后查找文本"),
-    "示例编辑器",
-  );
-  assert.equal(requestedApp("打开示例编辑器给我看看"), "示例编辑器");
-  for (const text of [
-    'type "Open Example and search"',
-    "不要打开示例，继续",
-    "Open Example",
-    "open ../example and search",
-  ])
-    assert(!requestedApp(text));
-  const entry = { path: "Example.lnk" };
-  const shell = {
-    readShortcutLink: () => ({ target: "C:\\Apps\\Sample.exe", args: "" }),
-  };
-  assert.equal(shortcutTarget(entry, shell), "c:\\apps\\sample.exe");
-  for (const link of [
-    { target: "Sample.exe" },
-    { target: "C:\\Apps\\Sample.exe", args: "--test" },
-    { target: "C:\\Apps\\sample.cmd" },
-  ])
-    assert(!shortcutTarget(entry, { readShortcutLink: () => link }));
-});
-test("an existing app is restored and checked for focus, ownership and covered clicks", async () => {
-  const target = "c:\\apps\\sample.exe",
-    events = [];
-  let active = 10,
-    owner = process.pid + 1;
-  const api = {
-    active: () => active,
-    windows: () => [10, 20],
-    pid: (h) => (h === 20 ? owner : process.pid + 2),
-    executable: (pid) => (pid === owner ? target : "c:\\other\\sample.exe"),
-    bounds: () => ({ width: 500, height: 400 }),
-    restore: (h) => events.push(["restore", h]),
-    focus: (h) => {
-      events.push(["focus", h]);
-      active = h;
-    },
-    at: (p) => (p.x < 200 ? 20 : 10),
-  };
-  const open = () => activateApp({}, target, {}, api, () => {});
-  let checks = 0;
-  await assert.rejects(
-    activateApp({}, target, {}, api, async () => {
-      if (++checks === 2) throw Error("Paused during activation");
-    }),
-    /Paused during activation/,
-  );
-  assert.deepEqual(events, []);
-  const win = await open();
-  await open();
-  assert.deepEqual(events, [
-    ["restore", 20],
-    ["focus", 20],
-  ]);
-  win.check({ x: 10 });
-  assert.throws(() => win.check({ x: 220 }), /covered/);
-  owner += 2;
-  assert.throws(() => win.check(), /lost focus/);
-  active = 0;
-  api.executable = () => target;
-  await assert.rejects(open(), /Select the requested window/);
-  await assert.rejects(
-    activateApp({}, target, {}, api, () => {
-      throw Error("Cancelled");
-    }),
-    /Cancelled/,
-  );
-  assert.equal(events.length, 2);
 });
 
 async function fixture() {
@@ -211,10 +127,8 @@ test("window capture discards stale and missing thumbnails without a desktop fal
 test("scoped batches reject global operations including split modifier chords", () => {
   for (const text of [
     "hotkey alt+tab",
-    "hotkey meta+r",
     "display 2",
     "keydown ctrl\npress escape\nkeyup ctrl",
-    "press ctrl+shift+escape",
   ])
     assert.throws(() => validateScope(parse(text)), /leave the selected/);
   validateScope(parse('hotkey ctrl+a\ntype "Hello"'));
@@ -268,7 +182,7 @@ test("Windows gateway explains voice setup when no speech provider is available"
   await assert.rejects(
     client.voiceReady(),
     (error) =>
-      /OpenAI realtime voice.*local Whisper/.test(error.message) &&
+      /OpenAI realtime voice/.test(error.message) &&
       !error.message.includes("://"),
   );
   client.close();
@@ -360,7 +274,19 @@ test("chat retries in text mode only on unsupported tool options", async () => {
   request.model = "another-model";
   param = "model";
   await assert.rejects(send(), /400/);
-  assert.deepEqual(sent, [true, true, true, true, false, false, false, true]);
+  // Text fallback is limited to the rejected request. A later request must
+  // retry the desktop tool instead of silently becoming a chat-only session.
+  assert.deepEqual(sent, [
+    true,
+    true,
+    true,
+    true,
+    false,
+    true,
+    false,
+    false,
+    true,
+  ]);
 });
 test("only an explicit tool rejection enables text commands on a 422", async () => {
   const request = { model: "fixture", instructions: "Windows" };
@@ -376,6 +302,7 @@ test("only an explicit tool rejection enables text commands on a 422", async () 
     wire.send(request, [], () => [], new AbortController().signal, {});
   await assert.rejects(send(), /422/);
   message = "This model does not support function calling.";
+  assert.equal(decision(await send()).call.input, "press tab");
   assert.equal(decision(await send()).call.input, "press tab");
 });
 test("Chat checkpoints preserve screen roles, receipts and answer-only pauses, reject truncated actions", async () => {
@@ -437,4 +364,37 @@ test("streamed text remains an answer and includes usage after the finish event"
   );
   assert.equal(result.usage.total_tokens, 50);
   assert.equal(decision(result).answer, "press enter");
+});
+
+test("Windows visual plans reject admin and shell entry points before input", () => {
+  for (const batch of [
+    "hotkey meta+r",
+    "keydown meta\npress x\nkeyup meta",
+    "press ctrl+shift+escape",
+    "keydown ctrl\npress shift+enter\nkeyup ctrl",
+    'type "services.msc"',
+    'paste "PowerShell.exe"',
+    'press meta\ntype "regedit"',
+    'type "pw"\ntype "sh"',
+  ])
+    assert.throws(() => parse(batch, "win32"), /unsafe/);
+  assert.equal(parse("press meta", "win32")[0].text, "meta");
+});
+
+test("Windows text gateways refuse raw audio before any request", async () => {
+  const {
+    WindowsVercel,
+    WindowsResponses,
+    WindowsGateway,
+  } = require("../app/vercel");
+  for (const Client of [WindowsVercel, WindowsResponses, WindowsGateway]) {
+    const client = new Client("", { baseUrl: base }, assert.fail);
+    assert(client.constructor.visualDesktop);
+    await assert.rejects(client.ask(null, Buffer.from("speech")), /Text only/);
+    await assert.rejects(
+      client.voiceReady(),
+      /Text only|OpenAI realtime voice/,
+    );
+    client.close();
+  }
 });

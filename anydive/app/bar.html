@@ -110,7 +110,6 @@
             <span>Entire desktop</span
             ><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></svg>
           </button>
-          <button type="button" id="apps" aria-expanded="false">Apps</button>
         </div>
         <button type="button" id="runTask" hidden>Run</button>
       </form>
@@ -610,7 +609,7 @@
               <span>OpenAI · Visual control and performance</span
               ><span hidden>Visual control and performance</span>
             </summary>
-            <p>
+            <p id="pilotInputNotice">
               Screen capture runs during tasks. Keyboard and mouse actions run
               automatically. Deletions require confirmation. Press Esc to pause
               or open the command bar to add instructions.
@@ -670,7 +669,7 @@
             While working, AnyDive moves to the tray. Use the shortcut to bring
             it back, or choose Stop from the tray.
           </p>
-          <details>
+          <details id="localShortcuts">
             <summary>Local commands & shortcuts</summary>
             <p>
               Try “open calculator”, “scroll down”, “press primary+a”, “type

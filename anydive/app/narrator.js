@@ -3,8 +3,10 @@ class Narrator {
     spawn = require("node:child_process").spawn,
     platform = "darwin",
     playback,
+    windowsSpeech,
   ) {
     this.windows = platform === "win32";
+    this.windowsSpeech = windowsSpeech;
     this.spawn = spawn;
     this.playback = playback;
   }
@@ -12,7 +14,7 @@ class Narrator {
     return !!this.child || !!this.synthesis;
   }
   get directOutput() {
-    return this.windows || !this.playback;
+    return !this.playback;
   }
   get blocksMicrophone() {
     return !!this.child;
@@ -29,24 +31,10 @@ class Narrator {
   say(text, rate, options = {}) {
     this.stop();
     if (typeof text !== "string" || !text.trim()) return;
+    if (this.windows) return this.sayWindows(text, rate, options);
     if (!this.directOutput) return this.sayThroughPlayback(text, rate, options);
-    const executable = this.windows
-      ? require("node:path").win32.join(
-          process.env.SystemRoot || "C:\\Windows",
-          "System32",
-          "WindowsPowerShell",
-          "v1.0",
-          "powershell.exe",
-        )
-      : "/usr/bin/say";
-    const args = this.windows
-      ? [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          "[Console]::InputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $voice.Speak([Console]::In.ReadToEnd()) } finally { $voice.Dispose() }",
-        ]
-      : [];
+    const executable = "/usr/bin/say";
+    const args = [];
     const child = (this.child = this.spawn(executable, args, {
       windowsHide: true,
       stdio: ["pipe", "ignore", "ignore"],
@@ -72,6 +60,34 @@ class Narrator {
     child.stdin.on("error", () => {});
     child.stdin.end(text.slice(0, 3000).replace(/[\[\]]/g, " "));
     return finished;
+  }
+  async sayWindows(text, rate, options) {
+    const controller = (this.synthesis = new AbortController());
+    try {
+      const {
+        chunks,
+        narrationLanguage,
+        speechRate,
+      } = require("./mac-narration");
+      const language = narrationLanguage(text, options.language);
+      const synthesize =
+        this.windowsSpeech || require("./windows/narration").synthesize;
+      for (const part of chunks(text.slice(0, 3000))) {
+        const audio = await synthesize(
+          part,
+          speechRate(rate ?? 1),
+          language,
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        options.onVoice?.({ locale: language, supported: true });
+        await this.playback(audio, controller.signal);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      if (this.synthesis === controller) this.synthesis = null;
+    }
   }
   async sayThroughPlayback(text, rate, options) {
     const {

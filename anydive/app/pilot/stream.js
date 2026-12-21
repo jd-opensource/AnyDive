@@ -32,6 +32,7 @@ class CommandStream {
     if (
       signal.aborted ||
       this.blocked ||
+      pilot.env.holdingForCommand?.() ||
       pilot.env.preview() ||
       pilot.seen.has(id)
     )
@@ -69,7 +70,8 @@ class CommandStream {
         commands: this.prefix.slice(0, 1400),
       });
       this.queue = this.queue.then(async () => {
-        if (this.error || signal.aborted) return;
+        if (this.error || signal.aborted || pilot.env.holdingForCommand?.())
+          return;
         const { env, c } = pilot;
         const start = performance.now();
         try {

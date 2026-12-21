@@ -137,30 +137,24 @@ async function discover(
   env = process.env,
   home = os.homedir(),
 ) {
-  const mac = platform === "darwin",
-    win = platform === "win32";
-  const extension = mac ? ".app" : win ? ".lnk" : ".desktop";
+  if (platform === "win32") return new Catalog([]);
+  const mac = platform === "darwin";
+  const extension = mac ? ".app" : ".desktop";
   const roots = mac
     ? ["/Applications", "/System/Applications", path.join(home, "Applications")]
-    : win
-      ? [env.ProgramData, env.APPDATA]
-          .filter(Boolean)
-          .map((root) =>
-            path.join(root, "Microsoft", "Windows", "Start Menu", "Programs"),
-          )
-      : [
-          env.XDG_DATA_HOME || path.join(home, ".local/share"),
-          ...(env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":"),
-        ]
-          .filter((p) => path.isAbsolute(p))
-          .map((root) => path.join(root, "applications"));
+    : [
+        env.XDG_DATA_HOME || path.join(home, ".local/share"),
+        ...(env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":"),
+      ]
+        .filter((p) => path.isAbsolute(p))
+        .map((root) => path.join(root, "applications"));
   const read = mac ? macReader() : null;
   const entries = [];
   for (const root of roots) {
     for (const file of await files(root, extension, mac ? 1 : 4)) {
       const names = [path.basename(file).slice(0, -extension.length)];
       if (mac) names.push(...(await read(file)));
-      if (!win && !mac) {
+      if (!mac) {
         const source = await fs.readFile(file, "utf8").catch(() => "");
         const section =
           source.split(/^\[Desktop Entry\]\s*$/m)[1]?.split(/^\[/m)[0] || "";
@@ -175,30 +169,15 @@ async function discover(
       entries.push({ path: file, names });
     }
   }
-  const catalog = new Catalog(entries);
-  // Modern Windows can have only a packaged Start entry for these tools.
-  if (win && env.SystemRoot) {
-    for (const [file, names] of [
-      ["notepad.exe", ["Notepad", "记事本"]],
-      ["calc.exe", ["Calculator", "计算器"]],
-      ["mspaint.exe", ["Paint", "画图"]],
-    ]) {
-      const exe = path.join(env.SystemRoot, "System32", file);
-      const stat = await fs.lstat(exe).catch(() => null);
-      if (!stat?.isFile() || stat.isSymbolicLink()) continue;
-      const entry = { path: exe, names };
-      for (const name of names)
-        if (catalog.find(name) === undefined)
-          catalog.names.set(normalize(name), entry);
-    }
-  }
-  return catalog;
+  return new Catalog(entries);
 }
 async function refresh() {
   const catalog = await discover();
   installed.names = catalog.names;
 }
-async function launch(entry, document, shell) {
+async function launch(entry, document) {
+  if (process.platform === "win32")
+    throw Error("Windows requires visual input.");
   const stat = await fs.lstat(entry.path);
   if (stat.isSymbolicLink()) throw Error("Application changed. Try again.");
   if (process.platform === "darwin") {
@@ -211,11 +190,6 @@ async function launch(entry, document, shell) {
     await run("gio", ["launch", entry.path, ...(document ? [document] : [])], {
       timeout: 10000,
     });
-  } else {
-    if (document)
-      throw Error("Opening a document with a Windows shortcut is unavailable.");
-    const error = await shell.openPath(entry.path);
-    if (error) throw Error(error);
   }
 }
 module.exports = { Catalog, installed, normalize, refresh, launch, discover };

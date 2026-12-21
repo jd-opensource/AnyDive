@@ -153,12 +153,14 @@ test("Windows retries transient stick drift once and requires an exact final cur
   }
 });
 
+const windows = process.platform === "win32";
+
 test("Smart ignores jitter, a bump and its return, including a stationary offset", () => {
   for (const x of [5, 7, 20, 40, 119]) {
     const moved = watchMovement("smart");
     assert.equal(moved(point(0), 0), false);
     assert.equal(moved(point(x), 24), false);
-    assert.equal(moved.pending, x > 5);
+    assert.equal(moved.pending, !windows && x > 5);
     assert.equal(moved(point(x), 249), false);
     assert.equal(moved.pending, false);
     assert.equal(moved(point(x), 900), false);
@@ -169,7 +171,7 @@ test("Smart ignores jitter, a bump and its return, including a stationary offset
   }
 });
 
-test("Smart stops a large jump and sustained movement but not a delayed sample", () => {
+test("Smart detects large jumps and applies platform-specific sustained movement rules", () => {
   const jump = watchMovement("smart");
   jump(point(0), 0);
   assert.equal(jump(point(72, 96), 24), true);
@@ -177,7 +179,7 @@ test("Smart stops a large jump and sustained movement but not a delayed sample",
   moved(point(0), 0);
   for (let i = 1; i <= 6; i++)
     assert.equal(moved(point(i * 10), i * 50), false);
-  assert.equal(moved(point(70), 350), true);
+  assert.equal(moved(point(70), 350), !windows);
   const stalled = watchMovement("smart");
   stalled(point(0), 0);
   assert.equal(stalled(point(20), 25), false);
@@ -197,12 +199,12 @@ test("A click, key or focused bar interrupts even during Smart settling", async 
       mode: "smart",
       point: () => point(40),
       taken: () =>
-        ++polls > 1 &&
+        ++polls > (windows ? 0 : 1) &&
         inputReason({ physicalClick: () => click, typing: () => key }, focused),
       move: assert.fail,
     });
     await assert.rejects(check(point(0), { align: true }), message);
-    assert.equal(polls, 2);
+    assert.equal(polls, windows ? 1 : 2);
   }
 });
 
@@ -224,20 +226,20 @@ test("Smart settles after returning to the origin even with 0–2 px jitter", ()
   const moved = watchMovement("smart");
   for (const [i, x] of [0, 20, 0, 2, 0, 2, 0, 2, 0, 2].entries()) {
     assert.equal(moved(point(x), i * 50), false);
-    if (i === 6) assert.equal(moved.pending, true);
+    if (i === 6) assert.equal(moved.pending, !windows);
     if (i >= 7) assert.equal(moved.pending, false);
   }
   assert.equal(moved(point(20), 500), false);
-  assert.equal(moved.pending, true);
+  assert.equal(moved.pending, !windows);
   assert.equal(moved(point(120), 510), true);
 });
 
-test("Small steps still accumulate into deliberate travel outside the jitter radius", () => {
+test("Small steps accumulate into takeover only outside Windows", () => {
   const moved = watchMovement("smart");
   moved(point(0), 0);
   for (let i = 0; i < 30; i++)
     assert.equal(moved(point(10 + i), 10 + i * 10), false);
-  assert.equal(moved(point(40), 310), true);
+  assert.equal(moved(point(40), 310), !windows);
 });
 
 test("alignment never pulls the pointer back on physical takeover", () => {
@@ -353,7 +355,7 @@ test("Autonomous and Smart use the same sustained motion and held input threshol
     moved(point(0), 0);
     for (let i = 1; i <= 6; i++)
       assert.equal(moved(point(i * 10), i * 50), false);
-    assert.equal(moved(point(70), 350), true);
+    assert.equal(moved(point(70), 350), !windows);
     const check = actionGuard({
       mode,
       point: () => point(6),

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_zh.md)
 
-Control the desktop with text or voice. The Electron client starts in Preview and uses one action protocol. It builds on Opensky and adapts Freefall's dry runs, input checks, screen change detection and repeat protection. No separate Python service is needed. See [third-party notices](NOTICE.md).
+Control the desktop with text or voice. The Electron client uses one action protocol. Windows runs submitted tasks immediately. macOS and Linux start in Preview. It builds on Opensky and adapts Freefall's dry runs, input checks, screen change detection and repeat protection. No separate Python service is needed. See [third-party notices](NOTICE.md).
 
 ## Quick start
 
@@ -13,12 +13,12 @@ npm ci
 npm start
 ```
 
-1. Skip model setup to try `label Hello` or preview `scroll down`. English is the default interface language. Select **Settings → Preferences → Interface language → 简体中文** and save to switch. Command language has a separate setting.
-2. Select the **Preview** badge, then disable **Preview actions** to enter Control. The preference is saved immediately and ends the current session. Submit a new command in a blank document to test it.
+1. On Windows, configure a vision connection and select the target before submitting a task. On macOS and Linux, skip model setup to try `label Hello` or preview `scroll down`. English is the default interface language. Select **Settings → Preferences → Interface language → 简体中文** and save to switch. Command language has a separate setting.
+2. On macOS and Linux, select the **Preview** badge, then disable **Preview actions** to enter Control. The preference is saved immediately and ends the current session. Submit a new command in a blank document to test it.
 3. Press **Ctrl + Space** to summon the bar. Check Settings for the active shortcut if another app uses it. Use **Stop** or **Esc** to interrupt work. Press Esc again to dismiss the bar.
 4. Select ChatGPT via Codex CLI, Gemini, OpenAI, OpenRouter, Vercel, a compatible gateway or a local service under **Connection**. Voice availability depends on the connection. See [local models and Whisper](docs/local.md) and [Linux setup](docs/linux.md).
 
-**Preview still allows model requests, screenshots and audio.** It can show positions, steps and annotations without sending desktop input. A Windows trace can include proposed text. In Control, local shortcuts and visual tasks can click, type and send messages immediately. Read [Privacy and limits](SECURITY.md).
+**On macOS and Linux, Preview still allows model requests, screenshots and audio.** It can show positions, steps and annotations without sending desktop input. A Windows trace can include proposed text. In Control, local shortcuts and visual tasks can click, type and send messages immediately. Read [Privacy and limits](SECURITY.md).
 
 ### Migrating settings
 
@@ -45,7 +45,7 @@ Run `node scripts/check-mac-access.js` with an optional `.app` path. The script 
 
 Choose **OpenAI-compatible API**. Supply the official v1 base address, your key and an accessible vision model ID. Saving the official address selects Responses. Other compatible gateways use Chat Completions. Changing the address clears its associated key. Text commands work without Whisper.
 
-Windows sends images of the desktop or selected window automatically for visual tasks, including previews. Control enables desktop input. See [Windows setup](docs/windows.md). On macOS and Linux, Vision is saved per provider. Changing the provider, key or OpenAI model disables Vision.
+Windows uses standard user privileges and visual input even to open apps. It sends images of the desktop or selected window automatically for visual tasks. Submitted tasks can immediately operate the desktop. See [Windows setup](docs/windows.md). On macOS and Linux, Vision is saved per provider. Changing the provider, key or OpenAI model disables Vision.
 
 ### Interface language
 
@@ -57,7 +57,7 @@ The official connection defaults to `gpt-realtime-2.1` for speech. Using the mic
 
 - Transcription options include `gpt-live-transcribe`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` and `gpt-realtime-whisper`. Interim captions depend on the model.
 - GPT Realtime options include `gpt-realtime`, `gpt-realtime-mini`, `gpt-realtime-2.1` and `gpt-realtime-2.1-mini`. Tool calls are disabled for transcription. Only completed segments in recording order reach the task model. Recognition can change your words. Access and charges depend on the API project.
-- Choose a Windows target or set Vision on macOS before starting the microphone. Enabling realtime voice disables automatic listening at startup. Turn it off to use local Whisper.
+- Choose a Windows target or set Vision on macOS before starting the microphone. Enabling realtime voice disables automatic listening at startup. With realtime transcription off, use text on Windows or local Whisper on macOS.
 - Speaking pauses actions locally. Captions are informational. Try “Pause”, “Status”, “Continue”, “Cancel task” or a correction. The mic stays active while paused. **Stop** ends listening.
 - Silero detects speech locally. Uploaded speech can include about 300 ms of preceding audio. Nearby voices can trigger actions. Incomplete segments are buffered in memory during brief network interruptions. Retransmission may incur additional charges. Typed requests, manual pause and Stop discard unfinished transcripts.
 - The official connection waits about 288–480 ms for a pause and combines quick additions. Continuous speech can split at roughly three-second intervals, sometimes within words. A group is limited to 128 segments and about two minutes of pending audio. Exceeding the limits stops processing. Input already sent remains in effect.
@@ -68,8 +68,8 @@ The official connection defaults to `gpt-realtime-2.1` for speech. Using the mic
 ### Visual control on macOS
 
 - Packaged builds use ScreenCaptureKit at up to 15 FPS, keeping two buffers, excluding app windows and compositing the pointer. Electron provides a fresh screenshot when needed. Capture ends with cancellation, takeover or task completion. Requests include the latest image and optional high-resolution crop.
-- Responses over WebSocket accepts up to 16 desktop lines per batch. Leading movements, scrolls, sleeps and annotations can run after line validation. Clicks, typing and dragging wait for complete validation. Interruptions clear queued actions and release held input. Ordinary submissions run immediately. Deletion markers and recognized destructive shortcuts require confirmation. Unmarked buttons can still cause unintended changes.
-- Open the bar to interrupt and add instructions. Press Esc once to pause or twice within a second to end the session. With listening off, paused tasks and receipts remain in memory for 90 seconds.
+- Responses over WebSocket accepts up to 16 desktop lines per batch. Leading movements, scrolls, sleeps and annotations can run after line validation. Clicks, typing and dragging wait for complete validation. Interruptions clear queued actions and release held input. Ordinary submissions run immediately. Windows can delete without another prompt. On macOS, deletion markers and recognized destructive shortcuts require confirmation. Unmarked buttons can still cause unintended changes.
+- Open the bar to interrupt and add instructions. Press Esc once to pause or twice within a second to end the session. Paused tasks and receipts remain in memory until you continue, cancel, clear history or quit AnyDive.
 - Preferences controls speed, reasoning effort, service tier and budgets. Defaults are standard service, low effort, 15 minutes and 200,000 tokens counted from responses. Priority can cost more. Compare settings on the same task and starting screen.
 - See the [visual protocol and checks](docs/vision.md). The native component requires Swift. Use `npm run pack:mac` to package and verify signing.
 
@@ -91,7 +91,7 @@ For voice, choose Apple Speech, OpenAI, OhMyGPT, a compatible Realtime WebSocket
 
 **Spoken replies and cache.** In realtime voice mode, click the speaker on the Mac bar to turn local narration on or off without stopping the microphone. Settings → History → Clear history & cache resets local task context, progress and usage statistics. Model settings and keys stay intact. Saved records are deleted only when you select the additional checkbox. Provider usage is unaffected.
 
-**Early actions.** In Control mode with Vision on, a finalized first clause can open the default browser, Safari, Chrome, Calendar, Notes or Calculator locally. Try “Open the browser, then search for the weather.” The rest goes to the task model after transcription. Interim captions never trigger actions. Network latency can delay confirmation. A correction cannot undo an app launch. Preview, scoped windows and paused tasks disable this shortcut. Turn it off under Connection → Pilot → Voice, early actions & playback.
+**Early actions on macOS.** In Control mode with Vision on, a finalized first clause can open the default browser, Safari, Chrome, Calendar, Notes or Calculator locally. Try “Open the browser, then search for the weather.” The rest goes to the task model after transcription. Interim captions never trigger actions. Network latency can delay confirmation. A correction cannot undo an app launch. Preview, scoped windows and paused tasks disable this shortcut. Turn it off under Connection → Pilot → Voice, early actions & playback.
 
 **Speech and history.** Mac Pilot waits up to about 670 ms of silence and allows another 350 ms for additions. With early actions on, GPT Realtime segments are up to about 2.2 seconds initially and 4 seconds thereafter. Empty, malformed or incomplete responses trigger one retry per fragment, potentially incurring additional charges. An unresolved gap is displayed as […] and blocks remaining actions. Settings → History shows the latest 50 tasks with up to 80 events per task. Text may be truncated. Opening settings ends listening. Pause or clear history there.
 
@@ -99,13 +99,13 @@ For voice, choose Apple Speech, OpenAI, OhMyGPT, a compatible Realtime WebSocket
 
 Only final transcripts go to the task model. All Pilot models share one desktop command syntax. Pilot can request up to three format corrections before execution starts. It pauses if any streamed action has started. Other platforms retain the DeepSeek connection with a session key or `DEEPSEEK_API_KEY`.
 
-**Vision** uses Pilot on macOS with up to 16 commands per batch. In Control, complete move, scroll and annotation lines may run early. Clicks and typing wait for validation. Esc pauses and “continue” replans from actual progress. Turning off Vision retains the text planner. Windows and Linux keep their original eight-step batches. Preview never sends input.
+**Vision** uses Pilot on macOS with up to 16 commands per batch. In Control, complete move, scroll and annotation lines may run early. Clicks and typing wait for validation. Esc pauses and “continue” replans from actual progress. Turning off Vision retains the text planner. Windows Pilot uses the same visual workflow. Linux uses up to eight steps. Preview on macOS and Linux never sends input.
 
 **Text only on macOS and Linux** sends text without images, audio, control trees or app lists. Use “open” and an exact display name. Restart to refresh the catalog. Missing or ambiguous targets are skipped.
 
 A complex text plan has one to eight steps. The client checks declared launch targets against the steps and installed apps. A malformed plan or target mismatch allows one correction. Completed actions are never retried automatically. Plans can open applications, create text files, click uniquely matched visible accessibility controls, type, press keys, scroll and wait. Check the focus and recipient yourself. The model receives no visual feedback in this mode. Control permits immediate launch and requires confirmation to create a file. Interruptions leave completed actions in place.
 
-Files have random names under the app data Documents folder. On macOS and Linux, a batch can open its newest file in multiple apps. Windows Start shortcuts do not accept file arguments. A launch receipt cannot confirm window readiness.
+Files have random names under the app data Documents folder. On macOS and Linux, a batch can open its newest file in multiple apps. Windows tasks use the visible application UI to create or open documents. A launch receipt cannot confirm window readiness.
 
 Text-only timing covers HTTP headers, response body, local processing and confirmation. Body time may include generation. Local time includes launch requests and per-step checks. The target's final rendering time is excluded.
 

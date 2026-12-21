@@ -86,7 +86,7 @@ function platformAccess() {
     case "darwin":
       return new Access(macAdapter());
     case "win32":
-      return new Access(require("./windows"), 2000);
+      return new Access(null);
     case "linux":
       return new Access(require("./linux"), 900);
     default:

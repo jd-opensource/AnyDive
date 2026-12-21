@@ -47,7 +47,10 @@ async function showControlHistory(operation) {
       word("控制记录", "Pilot history") + "  " + data.rows.length;
     $("historyNote").textContent = join([
       data.durable
-        ? word("本机加密保存最近 50 条", "Last 50 tasks encrypted on this Mac")
+        ? word(
+            "本机加密保存最近 50 条",
+            "Last 50 tasks encrypted on this device",
+          )
         : word("仅本次运行可见", "In memory only"),
       word(
         "含指令、动作和回复，不存音频或截图",

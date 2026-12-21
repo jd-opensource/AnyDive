@@ -6,12 +6,16 @@ const {
   nativeImage,
   screen,
 } = require("electron");
-const { endpoint } = require("../app/local-services");
+const path = require("node:path");
+const appRoot = process.env.ANYDIVE_SMOKE_ASAR
+  ? path.resolve(process.env.ANYDIVE_SMOKE_ASAR, "app")
+  : path.resolve(__dirname, "../app");
+const loadApp = (file) => require(path.join(appRoot, file));
+const { endpoint } = loadApp("local-services");
 const base = endpoint("studio", {});
 const assert = require("node:assert/strict");
 const { setTimeout: wait } = require("node:timers/promises");
-const path = require("node:path"),
-  fs = require("node:fs");
+const fs = require("node:fs");
 if (process.platform !== "win32") throw Error("Windows only");
 const root = fs.mkdtempSync(
   path.join(app.getPath("temp"), "anydive-windows-test-"),
@@ -22,18 +26,20 @@ for (const name of Object.keys(process.env))
   if (name.endsWith("API_KEY")) delete process.env[name];
 const out = path.resolve(".build", "windows-check");
 fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(
-  path.join(root, "preferences.json"),
-  JSON.stringify({
-    provider: "custom",
-    models: { custom: "Fixture model" },
-    customBaseUrl: base,
-    language: "auto",
-    onboarded: true,
-    dryRun: true,
-    autoVisionProvider: null,
-  }),
-);
+const firstLaunch = process.argv.includes("--first-launch");
+if (!firstLaunch)
+  fs.writeFileSync(
+    path.join(root, "preferences.json"),
+    JSON.stringify({
+      provider: "custom",
+      models: { custom: "Fixture model" },
+      customBaseUrl: base,
+      language: "auto",
+      onboarded: true,
+      dryRun: true, // Imported legacy profiles must also run directly.
+      autoVisionProvider: null,
+    }),
+  );
 let bar, workspace;
 const find = (name) =>
   BrowserWindow.getAllWindows().find((w) =>
@@ -80,7 +86,6 @@ function desktopCall(commands) {
 }
 const simulateMiss = !process.argv.includes("--native");
 let calls = 0,
-  preview = true,
   failure,
   progressSeen = false;
 async function point(selector) {
@@ -92,6 +97,10 @@ async function point(selector) {
 }
 let desktopFrames = 0,
   desktopRequests = 0;
+let clarify = 0;
+let draftRequest;
+let pointerFailure = false;
+const mixedUpdate = "wait, 现在应该打开 wegame，看看我游戏有没有需要更新的";
 let desktopTest = false,
   invalidBatch = false;
 // Return synthetic desktop pixels. Once a window is selected, reject any display capture.
@@ -113,7 +122,7 @@ desktopCapturer.getSources = async ({ types, thumbnailSize }) => {
     : undefined;
   return [{ id: `window:${handle}:0`, name: "Test workspace", thumbnail }];
 };
-const { WindowScope } = require("../app/windows/scope");
+const { WindowScope } = loadApp("windows/scope");
 const list = WindowScope.prototype.list;
 WindowScope.prototype.list = function () {
   const handle = workspace.getNativeWindowHandle().readUInt32LE();
@@ -124,13 +133,16 @@ WindowScope.prototype.list = function () {
   return list.call(this);
 };
 global.fetch = async (url, options) => {
-  if (url === endpoint("whisper") + "/health")
-    return new Response(null, { status: 503 });
+  assert.notEqual(url, endpoint("whisper") + "/health");
   try {
     assert.equal(url, base + "/chat/completions");
     const request = JSON.parse(options.body),
       content = request.messages.at(-1).content;
     assert.equal(request.tools[0].function.name, "desktop");
+    assert.doesNotMatch(
+      request.messages[0].content,
+      /read-only conversation turn/,
+    );
     const frame = nativeImage.createFromDataURL(content.at(-1).image_url.url);
     assert(!frame.isEmpty());
     const { width, height } = frame.getSize();
@@ -139,8 +151,57 @@ global.fetch = async (url, options) => {
       assert.equal(width, 64);
       assert.equal(height, 64);
       assert(!options.headers.Authorization);
+      if (pointerFailure) {
+        pointerFailure = false;
+        return desktopCall('click 381,979\npaste "sample"');
+      }
+      if (draftRequest && !draftRequest.signal) {
+        draftRequest.signal = options.signal;
+        await draftRequest.reply.promise;
+        return desktopCall("press enter");
+      }
+      if (draftRequest) {
+        const context = JSON.parse(request.messages[1].content);
+        assert.equal(context.request, "original\nUser update: " + mixedUpdate);
+        assert.match(context.instruction, /Apply the latest user correction/);
+        draftRequest = null;
+        return desktopCall("press tab");
+      }
       // A synchronous reply would finish before the first takeover check.
       await wait(180);
+      if (clarify === 1) {
+        assert(request.tools.some((item) => item.function.name === "ask_user"));
+        clarify++;
+        return Response.json({
+          choices: [
+            {
+              finish_reason: "tool_calls",
+              message: {
+                role: "assistant",
+                tool_calls: [
+                  {
+                    id: "choose-target",
+                    type: "function",
+                    function: {
+                      name: "ask_user",
+                      arguments: JSON.stringify({
+                        question: "确认打开网易邮箱吗？",
+                        options: ["取消", "确认"],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      if (clarify === 2) {
+        const context = JSON.parse(request.messages[1].content);
+        assert.equal(context.request, "打开网易邮箱");
+        assert.equal(context.history.at(-1).userAnswer, "确认");
+        clarify = 0;
+      }
       if (invalidBatch)
         return desktopCall('click 120,320\ntype "hello"\ndone "submitted"');
       return Response.json({
@@ -155,11 +216,16 @@ global.fetch = async (url, options) => {
         ],
       });
     }
+    if (!calls)
+      assert.equal(
+        JSON.parse(request.messages[1].content).request,
+        "Test handoff",
+      );
     const b = workspace.getContentBounds();
     assert(Math.abs(width / height - b.width / b.height) < 0.01);
     assert(!options.headers.Authorization);
     // Keep the fixture on the overview until a verified click arrives.
-    const index = preview ? 0 : Math.max(0, calls++ - Number(simulateMiss));
+    const index = Math.max(0, calls++ - Number(simulateMiss));
     if (simulateMiss && calls === 2) {
       const miss = JSON.parse(request.messages[1].content).history.at(-1);
       assert.equal(miss.completed, 0);
@@ -181,18 +247,27 @@ global.fetch = async (url, options) => {
         index
       ],
     );
-    if (!preview && index === 1) {
+    if (index === 1) {
       await until(() =>
         run(
           'panel.dataset.mode==="activity" && !$("stop").hidden && $("traceLive").offsetHeight && $("traceLive").innerText.includes("1 action")',
         ),
       );
+      const overlay = find("overlay");
+      assert(overlay.isVisible() && bar.isVisible());
+      progressSeen = await run(
+        'document.querySelector("#pointer svg")?.getBoundingClientRect().width > 0 && document.getAnimations().some(a => a.animationName?.endsWith("feedback") && a.playState === "running")',
+        overlay,
+      );
+      assert(
+        await run(
+          'matchMedia("(prefers-reduced-motion: reduce)").matches || document.getAnimations().some(a => a.animationName === "sweep" && a.playState === "running")',
+        ),
+      );
       await snapshot(bar, "activity");
       await snapshot(workspace, "workstreams");
-      const overlay = find("overlay");
-      progressSeen = await run('!!document.querySelector("#pointer")', overlay);
     }
-    if (!preview && index === 3) await snapshot(workspace, "risks");
+    if (index === 3) await snapshot(workspace, "risks");
     const click = async (selector) => ({
       action: "click",
       ...(await point(selector)),
@@ -243,7 +318,7 @@ global.fetch = async (url, options) => {
 // CI and background Windows sessions cannot take foreground from an unrelated app.
 // Exercise the real Chromium controls on the test page without sending OS-wide input.
 if (simulateMiss) {
-  const driver = require("../app/native");
+  const driver = loadApp("native");
   const activate = WindowScope.prototype.activate;
   let cursor = { x: 5, y: 5 };
   const local = () => {
@@ -288,17 +363,46 @@ if (simulateMiss) {
       deltaX: 0,
     });
   driver.type = (text) => workspace.webContents.insertText(text);
+  driver.inputAvailable = () => true;
   driver.typing = driver.physicalClick = () => false;
 }
-require("../app/main");
+loadApp("main");
 app
   .whenReady()
   .then(async () => {
     await until(() => (bar = find("bar")));
+    if (process.env.ANYDIVE_SMOKE_ASAR)
+      assert(bar.webContents.getURL().includes("/app.asar/app/bar.html"));
+    if (firstLaunch) {
+      await until(
+        () =>
+          bar.isVisible() &&
+          run('!$("settings").hidden && panel.classList.contains("windows")'),
+      );
+      assert(
+        await run(
+          'matchMedia("(prefers-reduced-motion: reduce)").matches || panel.getAnimations().some(a => a.playState === "running")',
+        ),
+      );
+      await snapshot(bar, "first-launch");
+      console.log(
+        "Fresh Windows profile displayed the welcome panel with opening feedback.",
+      );
+      return app.exit(0);
+    }
     await until(
       () => bar.isVisible() && run('panel.dataset.mode==="composer"'),
     );
-    assert(await run('prefs.visionEnabled && prefs.autoInput && !$("vision")'));
+    assert(
+      await run(
+        'prefs.visionEnabled && prefs.autoInput && !$("vision") && !prefs.dryRun && !$("modeBadge") && !$("dryRun") && !$("dryHint")',
+      ),
+    );
+    assert(
+      await run(
+        '$("pilotInputNotice").textContent.includes("without a confirmation prompt")',
+      ),
+    );
     assert.equal(desktopFrames, 0);
     await run("openSettings()");
     assert(
@@ -308,7 +412,7 @@ app
     );
     assert(
       await run(
-        '$("baseHint").textContent.includes("OpenAI API · Realtime") && $("modelLabel").textContent==="Vision model" && usesWhisper()',
+        '$("baseHint").textContent.includes("OpenAI API · Realtime") && $("modelLabel").textContent==="Vision model" && !usesWhisper()',
       ),
     );
     await run('$("provider").value="api";loadProvider()');
@@ -322,6 +426,7 @@ app
       $("interfaceLanguage").value="zh-Hans"; save(false)`);
     assert(
       await run(`$("settings").hidden && prefs.locale==="zh-Hans" &&
+      $("pilotInputNotice").textContent.includes("发送和删除") &&
       prefs.models.api==="fixture-realtime" && prefs.credentials.api.saved &&
       !$("key").value && !voice`),
     );
@@ -361,26 +466,12 @@ app
     console.log(
       "Default English, language selection, custom models, saved keys and origin changes passed.",
     );
-    await run('$("apps").onclick()');
-    await until(() =>
-      run('!$("windowsList").hidden && $("windowsChoices").children.length>0'),
-    );
-    await run('$("findWindow").value="notepad";$("findWindow").oninput()');
-    await run(
-      '[...$("windowsChoices").children].find(x=>x.textContent.toLowerCase()==="notepad").click()',
-    );
-    assert.match(await run("input.value"), /^open notepad$/i);
-    await run('$("runTask").click()');
-    await until(() =>
-      run('!busy && $("answer").textContent.toLowerCase().includes("notepad")'),
-    );
+    assert(await run('!$("apps") && !$("tabHistory").hidden'));
     assert.equal(calls, 0);
     assert.equal(desktopFrames, 0);
     desktopTest = true;
     bar.focus();
-    await run(
-      'input.value="Describe the desktop";refresh();$("runTask").click()',
-    );
+    await run('input.value="Open Notepad";refresh();$("runTask").click()');
     await until(() =>
       run('!busy && $("answer").textContent.includes("Desktop seen")'),
     );
@@ -392,7 +483,17 @@ app
       ),
     );
     if (!process.argv.includes("--native")) {
-      const driver = require("../app/native");
+      const driver = loadApp("native");
+      driver.inputAvailable = () => false;
+      assert(
+        await run(
+          'anydive.invoke("permissions").then(p=>p.input==="restricted" && p.screen==="test")',
+        ),
+      );
+      driver.inputAvailable = () => true;
+      assert(
+        await run('anydive.invoke("permissions").then(p=>p.input==="ready")'),
+      );
       const { typing, focus } = driver;
       const blur = bar.blur;
       try {
@@ -421,7 +522,7 @@ app
         assert.equal(desktopRequests, 2);
         assert.equal(desktopFrames, 2);
         assert(!bar.isFocused() && bar.isVisible());
-        await run('input.value="One more";refresh();$("runTask").click()');
+        await run('input.value="打开网易邮箱";refresh();$("runTask").click()');
         await until(() => desktopRequests === 3);
         driver.typing = () => true;
         await until(() =>
@@ -444,8 +545,185 @@ app
       }
     }
     console.log(
-      "Desktop requests included a frame without toggling Vision. No idle or app-launch capture.",
+      "Desktop requests included a frame without toggling Vision. App requests use screenshots, with no idle capture.",
     );
+    clarify = 1;
+    if (!process.argv.includes("--native")) {
+      await snapshot(bar, "paused");
+      await run("openSettings()");
+      await run("save(false)");
+      assert(await run('$("settings").hidden'));
+      await run('input.value="继续";refresh();$("runTask").click()');
+    } else
+      await run('input.value="打开网易邮箱";refresh();$("runTask").click()');
+    await until(() =>
+      run(
+        'waiting && panel.dataset.mode==="composer" && $("clarifyOptions").children.length===2 && $("scope").disabled',
+      ),
+    );
+    const paused = desktopFrames;
+    const promptId = await run("activeQuestion");
+    await snapshot(bar, "question");
+    assert.equal(desktopFrames, paused);
+    await run('$("clarifyOptions").lastElementChild.click()');
+    await until(() =>
+      run(
+        '!waiting && !busy && $("answer").textContent.includes("Desktop seen")',
+      ),
+    );
+    assert.equal(clarify, 0);
+    assert(desktopFrames > paused);
+    const answered = desktopRequests;
+    await run('anydive.send("command", "确认", ' + promptId + ")");
+    await wait(240);
+    assert.equal(desktopRequests, answered);
+    assert(await run('$("answer").textContent==="Desktop seen"'));
+    console.log("Clarification paused and resumed with a new frame.");
+    if (simulateMiss) {
+      const driver = loadApp("native");
+      const { isForeground, typing, press } = driver;
+      const sent = [];
+      try {
+        for (const sendEarly of [false, true]) {
+          const pending = (draftRequest = { reply: Promise.withResolvers() });
+          driver.press = (chord) => sent.push(chord);
+          await run('input.value="original";refresh();$("runTask").click()');
+          await until(() => pending.signal);
+          await until(() =>
+            run('busy && input.offsetWidth && $("stop").offsetWidth'),
+          );
+          driver.move(screen.dipToScreenPoint({ x: 250, y: 120 }));
+          await wait(75);
+          bar.focus();
+          driver.isForeground = () => true;
+          driver.typing = () => true;
+          await run(
+            "input.focus(); input.value=" +
+              JSON.stringify(mixedUpdate) +
+              '; input.dispatchEvent(new Event("input"))',
+          );
+          await wait(110);
+          assert(!pending.signal.aborted);
+          if (!sendEarly) {
+            pending.reply.resolve();
+            await until(() =>
+              run(
+                'busy && $("progress").textContent.includes("Send your instructions")',
+              ),
+            );
+          }
+          assert(
+            await run(
+              "input.value===" +
+                JSON.stringify(mixedUpdate) +
+                ' && $("go").offsetWidth && !$("go").disabled',
+            ),
+          );
+          assert.deepEqual(sent, []);
+          driver.typing = typing;
+          driver.isForeground = isForeground;
+          if (sendEarly) await run('$("go").click()');
+          else
+            for (const type of ["keydown", "keyup"])
+              await run(
+                'input.dispatchEvent(new KeyboardEvent("' +
+                  type +
+                  '", {key:"Enter",bubbles:true}))',
+              );
+          await until(() =>
+            run('!busy && $("answer").textContent==="Desktop seen"'),
+          );
+          assert(pending.signal.aborted);
+          assert.equal(draftRequest, null);
+          if (sendEarly) {
+            pending.reply.resolve();
+            await wait(80);
+          }
+          assert.deepEqual(sent.splice(0), ["tab"]);
+        }
+        // Reproduce the same wording after the preceding turn has finished.
+        const beforeUpdate = desktopRequests;
+        await run(
+          "input.value=" +
+            JSON.stringify(mixedUpdate) +
+            ';refresh();$("runTask").click()',
+        );
+        await until(() => desktopRequests > beforeUpdate);
+        await until(() =>
+          run('!busy && $("answer").textContent==="Desktop seen"'),
+        );
+        console.log(
+          "Editing preserved inference. Enter and Send replanned with context and blocked late input.",
+        );
+        const { move, click, type, active } = driver;
+        const { WindowsInputError } = loadApp("input-guard");
+        const beforeFailure = desktopRequests;
+        try {
+          pointerFailure = true;
+          driver.click = driver.type = () => sent.push("unexpected input");
+          driver.move = () => {
+            throw new WindowsInputError(
+              "Paused · Windows could not move the pointer. Return to the desktop, check the active window and resume.",
+              5,
+            );
+          };
+          await run(
+            'input.value="Check the selected item";refresh();$("runTask").click()',
+          );
+          await until(() =>
+            run(
+              '!busy && $("answer").textContent.includes("could not move the pointer")',
+            ),
+          );
+          assert(await run('$("traceRows").textContent.includes("Win32 5")'));
+          assert.equal(desktopRequests, beforeFailure + 1);
+          assert.deepEqual(sent, []);
+          await run('input.value="继续";refresh();$("runTask").click()');
+          await until(() =>
+            run('!busy && $("answer").textContent==="Desktop seen"'),
+          );
+          assert.equal(desktopRequests, beforeFailure + 2);
+          assert.deepEqual(sent, []);
+          console.log(
+            "Pointer error paused, showed the native code and resumed without replay.",
+          );
+          pointerFailure = true;
+          driver.active = () => 7;
+          driver.move = (target) => {
+            const before = driver.cursorPosition();
+            const failure = new WindowsInputError(
+              "Windows could not move the pointer.",
+            );
+            failure.foreground = 7;
+            failure.nativeDiagnostic = {
+              target,
+              before,
+              sameForeground: true,
+              setCursorPos: Array(3).fill({ moved: false, error: 0 }),
+              sendInput: { sent: true, sentCount: 1, error: 0 },
+              cursorAvailable: true,
+              actual: before,
+            };
+            throw failure;
+          };
+          await run(
+            'input.value="Check the selected item again";refresh();$("runTask").click()',
+          );
+          await until(() => desktopRequests === beforeFailure + 4);
+          await until(() =>
+            run('!busy && $("answer").textContent==="Desktop seen"'),
+          );
+          assert.deepEqual(sent, []);
+          console.log(
+            "Stationary pointer prompted a fresh visual decision without a click or paste.",
+          );
+        } finally {
+          Object.assign(driver, { move, click, type, active });
+        }
+      } finally {
+        Object.assign(driver, { isForeground, typing, press });
+      }
+    }
     await run('$("dismiss").click()');
     await until(() =>
       run(
@@ -462,7 +740,7 @@ app
     await run('$("interfaceLanguage").value="zh-Hans";save(false)');
     await until(() =>
       run(
-        '$("scope").innerText.includes("整个桌面") && $("apps").innerText==="应用" && $("runTask").innerText==="运行"',
+        '$("scope").innerText.includes("整个桌面") && !$("apps") && $("runTask").innerText==="运行"',
       ),
     );
     await snapshot(bar, "zh-Hans");
@@ -492,7 +770,7 @@ app
     await run("openSettings()");
     await run('$("interfaceLanguage").value="en";save(false)');
     console.log(
-      "Installed app picker, local preview, localized trace, retry and line highlighting passed.",
+      "Visual app request, localized trace, retry and line highlighting passed.",
     );
     workspace = await require("./fixtures/workspace").openTestWindow();
     bar.show();
@@ -500,7 +778,11 @@ app
     await until(() => run('$("windowsChoices").children.length===2'));
     await run('$("windowsChoices").lastElementChild.click()');
     await until(() => run('$("scope").innerText.includes("Test workspace")'));
-    assert(await run('prefs.visionEnabled && prefs.autoInput && !$("vision")'));
+    assert(
+      await run(
+        'prefs.visionEnabled && prefs.autoInput && !$("vision") && !prefs.dryRun && !$("modeBadge") && !$("dryRun") && !$("dryHint")',
+      ),
+    );
     assert(
       await run(
         'anydive.invoke("settings").then(p=>p.visionEnabled && !!p.selectedWindow)',
@@ -510,24 +792,6 @@ app
     await snapshot(bar, "composer");
     await snapshot(workspace, "overview");
     await run('$("runTask").click()');
-    await until(() =>
-      run('!busy && $("answer").textContent.includes("Preview")'),
-    );
-    assert.equal(
-      await run(
-        'document.querySelector("section:not([hidden])").id',
-        workspace,
-      ),
-      "overview",
-    );
-    console.log(
-      "Selected-window preview captured only the test window and left it untouched.",
-    );
-    await run('$("modeBadge").onclick()');
-    await run('$("dryRun").checked=false; $("dryRun").onchange()');
-    await run('$("back").click()');
-    preview = false;
-    await run('input.value="Test handoff";refresh();$("runTask").click()');
     await until(() =>
       run('!busy && $("answer").textContent==="Handoff verified"'),
     );
@@ -568,6 +832,51 @@ app
     console.log(
       "Closed target blocked before another model request or desktop capture.",
     );
+    await run("openSettings()");
+    await run('tabs("History")');
+    await until(() => run('$("historyRows").querySelector("details")!==null'));
+    await snapshot(bar, "history");
+    await run("showControlHistory(false)");
+    assert(!(await run('anydive.invoke("history")')).enabled);
+    await run("showControlHistory(true)");
+    assert((await run('anydive.invoke("history")')).enabled);
+    await run('showControlHistory("clear")');
+    assert.equal((await run('anydive.invoke("history")')).rows.length, 0);
+    await run(
+      'tabs("Connection");$("provider").value="deepseek";loadProvider()',
+    );
+    assert(
+      await run(
+        '!$("pilotModels").hidden && $("chooseSetup").hidden && $("voiceHost").querySelector("[value=apple]").hidden && $("visionHost").querySelector("[value=ollama]").hidden',
+      ),
+    );
+    await run('$("voiceHost").value="official";$("voiceHost").onchange()');
+    assert(await run('$("earlyRow").hidden && !$("pilotRead").hidden'));
+    await snapshot(bar, "pilot-settings");
+    await run('tabs("Permissions")');
+    await until(() => run('$("checkAll").textContent==="Recheck desktop"'));
+    assert(await run('$("macAccess").hidden && $("localShortcuts").hidden'));
+    await snapshot(bar, "windows-access");
+    const { Narrator } = loadApp("narrator");
+    let voices = 0;
+    const voiceTest = new Narrator(
+      assert.fail,
+      "win32",
+      async ({ samples, sampleRate }) => {
+        assert.equal(sampleRate, 22050);
+        assert(samples.some((value) => value !== 0));
+        voices++;
+      },
+    );
+    for (const sentence of ["Hello", "你好"]) {
+      try {
+        await voiceTest.say(sentence, 1);
+      } catch (error) {
+        if (error.code !== "SPEECH_VOICE_MISSING") throw error;
+      }
+    }
+    console.log("Windows system voices verified with non-silent PCM", voices);
+    console.log("Windows Pilot settings and history clear passed.");
     app.exit(0);
   })
   .catch((e) => {

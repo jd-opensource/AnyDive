@@ -11,6 +11,8 @@ async function catalog(request = fetch) {
 }
 
 class OpenRouter extends ChatCompletions {
+  static visualDesktop =
+    process.platform === "win32" ? require("./vision-desktop") : undefined;
   static stream = true;
   static label = "OpenRouter";
   static endpoint = "https://openrouter.ai/api/v1/chat/completions";

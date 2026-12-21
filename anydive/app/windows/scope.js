@@ -9,15 +9,6 @@ function win32() {
   const focus = user.func("int SetForegroundWindow(uintptr_t)");
   const visible = user.func("int IsWindowVisible(uintptr_t)");
   const minimized = user.func("int IsIconic(uintptr_t)");
-  const show = user.func("int ShowWindowAsync(uintptr_t, int)");
-  const top = user.func("uintptr_t GetTopWindow(uintptr_t)");
-  const next = user.func("uintptr_t GetWindow(uintptr_t, uint32_t)");
-  const kernel = ffi.load("kernel32.dll");
-  const open = kernel.func("void *OpenProcess(uint32_t, int, uint32_t)");
-  const close = kernel.func("int CloseHandle(void *)");
-  const imageName = kernel.func(
-    "int QueryFullProcessImageNameW(void *, uint32_t, void *, _Inout_ uint32_t *)",
-  );
   const owner = user.func(
     "uint32_t GetWindowThreadProcessId(uintptr_t, _Out_ uint32_t *)",
   );
@@ -30,28 +21,6 @@ function win32() {
   return {
     active,
     focus,
-    restore(handle) {
-      if (minimized(handle)) show(handle, 9); // SW_RESTORE
-    },
-    *windows() {
-      const seen = new Set();
-      for (let h = top(0); h && !seen.has(h); h = next(h, 2)) {
-        seen.add(h);
-        if (visible(h) && !next(h, 4)) yield h; // Skip owned popups.
-      }
-    },
-    executable(pid) {
-      const processHandle = open(0x1000, 0, pid); // QUERY_LIMITED_INFORMATION
-      if (!processHandle) return;
-      try {
-        const size = [1024],
-          bytes = Buffer.alloc(size[0] * 2);
-        if (imageName(processHandle, 0, bytes, size))
-          return bytes.toString("utf16le", 0, size[0] * 2);
-      } finally {
-        close(processHandle);
-      }
-    },
     at: (p) => root(hit(p), 2),
     pid(handle) {
       const pid = [0];
@@ -205,6 +174,7 @@ class WindowCapture extends Capture {
     return {
       url,
       source: "window",
+      size: img.getSize(),
       age: performance.now() - start,
       encode: performance.now() - t,
     };

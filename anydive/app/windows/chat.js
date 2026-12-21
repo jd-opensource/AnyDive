@@ -215,15 +215,20 @@ class ChatTransport {
         body: JSON.stringify(request),
       });
     };
-    let tools =
-      !question && (!this.textOnlyModel || this.textOnlyModel !== base.model);
-    let res = await send(tools);
-    if (!this.requireTools && tools && [400, 422].includes(res.status)) {
+    // A gateway may reject the tool envelope for one request because of a
+    // transient route or model capability response. Keep the fallback local
+    // to this request. Caching text-only mode here disables desktop control
+    // for every later task in the same session.
+    let toolRequest = !question;
+    let res = await send(toolRequest);
+    times.httpStatus = res.status;
+    if (!this.requireTools && toolRequest && [400, 422].includes(res.status)) {
       const detail = await res.json().catch(() => null);
       if (rejectsTools(detail)) {
-        tools = false;
-        res = await send(false);
-        if (res.ok) this.textOnlyModel = base.model;
+        times.toolRejection = res.status;
+        toolRequest = false;
+        res = await send(toolRequest);
+        times.httpStatus = res.status;
       }
     }
     if (!res.ok)
@@ -240,7 +245,7 @@ class ChatTransport {
       null,
       this.label ?? "custom gateway",
       (value) => (usage = value),
-      tools && stream && this.feed
+      toolRequest && stream && this.feed
         ? (call) => this.feed(call, stream, times, start, status)
         : undefined,
     );
@@ -249,7 +254,13 @@ class ChatTransport {
     return {
       status: "completed",
       output: [
-        output(message, question, tools, stream?.started, base.allowQuestions),
+        output(
+          message,
+          question,
+          toolRequest,
+          stream?.started,
+          base.allowQuestions,
+        ),
       ],
       usage: tokenUsage(usage, request, message),
     };
