@@ -32,6 +32,7 @@ class ChatCompletions {
   }
   async ask(text, audio, pending) {
     if (this.closed) return;
+    if (audio && this.constructor.textOnly) throw Error("Text only");
     this.turn?.abort();
     const { label, visualDesktop, responses } = this.constructor;
     const withScreen = !responses || this.visionEnabled === true;

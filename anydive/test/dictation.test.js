@@ -414,20 +414,30 @@ test("adaptive silence, backpressure and late events never duplicate a submitted
     1,
   );
 });
-test("Windows narration keeps model output out of the command line", () => {
-  let args, input;
-  const n = new (require("../app/narrator").Narrator)((path, argv, options) => {
-    assert.match(path, /powershell\.exe$/i);
-    assert(options.windowsHide);
-    args = argv;
-    const child = new EventEmitter();
-    child.stdin = new EventEmitter();
-    child.stdin.end = (t) => (input = t);
-    return child;
-  }, "win32");
-  n.say("你好 ' \" & test");
-  assert.equal(input, "你好 ' \" & test");
-  assert(!args.join(" ").includes("你好"));
+test("Windows narration plays cancellable PCM without a shell", async () => {
+  let request;
+  const n = new (require("../app/narrator").Narrator)(
+    () => assert.fail("spawn"),
+    "win32",
+    (payload, signal) => {
+      request = { payload, signal };
+      return new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      );
+    },
+    async (text, rate, language) => {
+      assert.deepEqual([text, rate, language], ["你好 & test", 1, "zh-CN"]);
+      return { samples: new Float32Array([0.5]), sampleRate: 22050 };
+    },
+  );
+  const playing = n.say("你好 & test", 1, { language: "zh-CN" });
+  await Promise.resolve();
+  assert.equal(request.payload.samples[0], 0.5);
+  assert.equal(n.speaking, true);
+  n.stop();
+  await playing;
+  assert(request.signal.aborted);
+  assert.equal(n.speaking, false);
 });
 
 test("local narration is opt-in, uses stdin and later interruptions release the current process", () => {

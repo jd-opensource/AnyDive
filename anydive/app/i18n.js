@@ -361,7 +361,13 @@ const simplifiedChinese = {
     "请使用支持的按键或组合键，例如 ctrl+a。",
   "Visual control and performance": "视觉控制与性能",
   "Entire desktop": "整个桌面",
-  Apps: "应用",
+  "Windows blocked input to this window.":
+    "Windows 已阻止输入。请切换到普通应用窗口后重试。",
+  "Paused · The pointer stayed in place. No click was sent. Navigate to the target manually, then resume.":
+    "已暂停 · 鼠标仍在原位，本次未点击。请手动打开目标页面，然后输入「继续」。",
+  "Paused · Windows could not move the pointer. Return to the desktop, check the active window and resume.":
+    "已暂停 · Windows 未能移动鼠标。请返回桌面，核对当前窗口后输入「继续」。",
+  "Show task status in tray": "在托盘显示任务状态",
   Run: "运行",
   Search: "搜索",
   Workspace: "展开或收起",
@@ -376,8 +382,8 @@ const simplifiedChinese = {
   "Select Entire desktop to open another app.":
     "请先切换到「整个桌面」，再打开其他应用。",
   "Open an installed app": "打开已安装的应用",
-  "Tasks send screenshots to the selected provider, including previews.":
-    "执行任务时会向所选服务商发送截图，预览也会发送。",
+  "Tasks send screenshots to the selected provider and can immediately operate your desktop.":
+    "提交任务后会向所选服务商发送截图，并可立即操作桌面。",
   "Desktop tasks include screenshots. No audio. The key is kept only for this session.":
     "桌面任务会发送截图，不发送音频。密钥仅在当前会话保留。",
   Click: "点击",
@@ -415,6 +421,8 @@ const simplifiedChinese = {
     "每轮结束时检查预算。对比最近 200 轮，统计仅在本次运行中保留。",
   "Screen capture runs during tasks. Keyboard and mouse actions run automatically. Deletions require confirmation. Press Esc to pause or open the command bar to add instructions.":
     "仅在任务运行时持续采集。自动执行键鼠操作，删除前确认。按 Esc 暂停，唤出指令栏可追加要求。",
+  "Screen capture runs during tasks. Keyboard and mouse actions run automatically. Sending and deleting can happen without a confirmation prompt. Press Esc to pause or open the command bar to add instructions.":
+    "任务运行时会截屏并自动操作键鼠，发送和删除可能直接执行，无需确认。按 Esc 暂停，或打开指令栏补充要求。",
   "Paused · Add instructions or resume": "已暂停 · 输入补充指令或继续",
   "Confirm deletion?": "确认删除？",
   Delete: "删除",
@@ -576,6 +584,9 @@ const simplifiedChinese = {
 
   "Text only": "仅文本",
   "Thinking…": "思考中…",
+  "Send your instructions to continue": "正在等你发送，按回车继续",
+  "Paused · Repeated clicks without visible progress":
+    "已暂停 · 重复点击后画面未见进展",
   "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The key stays in memory until you switch providers or quit.":
     "DeepSeek 接收文字指令。开启「看屏」后，任务和预览还会发送主屏幕截图。不会发送音频。密钥仅保留在内存中，切换服务商或退出时清除。",
   "Enter the OhMyGPT key in Settings.":
@@ -610,6 +621,8 @@ const simplifiedChinese = {
   "Show the next steps without controlling apps. Models can still receive screen images and audio. Switching modes ends the session.":
     "只显示接下来的步骤，不操作应用。模型仍可能收到屏幕画面和音频。切换模式会结束当前会话。",
   "Preview · No actions sent": "预览 · 未执行操作",
+  "Paused · The model repeated an answered question. Add details or resume.":
+    "模型重复询问了已回答的问题。任务已暂停，可补充说明或继续。",
   "Needs review": "需确认",
   "Blocked unsafe shell input.": "已拦截高风险终端命令。",
   "{count} characters": "{count} 个字符",
@@ -693,7 +706,7 @@ const simplifiedChinese = {
   "Paused · Pointer moved": "已暂停 · 检测到鼠标移动",
   "Paused · Mouse click detected": "已暂停 · 检测到鼠标点击",
   "Paused · Keyboard input detected": "已暂停 · 检测到键盘输入",
-  "Paused · Input bar focused": "已暂停 · 输入框获得焦点",
+  "Paused · Input bar focused": "已暂停 · AnyDive 悬浮栏获得焦点",
   "Paused · The pointer moved off target": "已暂停 · 鼠标未能回到目标位置",
   "Sensitive · 5 px": "灵敏 · 5 像素",
   "Standard · 10 px": "标准 · 10 像素",

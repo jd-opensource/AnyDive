@@ -84,7 +84,7 @@ test("cold request queues behind configuration and batches feedback on same sock
     ["session.update", "conversation.item.create", "response.create"],
   );
   assert.equal(ws.sent[1].item.content[0].image_url, frame);
-  await client.receive(done(1, [local("open calendar")]));
+  await client.receive(done(1, [{ action: "click", x: 210, y: 400 }]));
   assert.equal(ws.sent[3].item.call_id, "call1");
   assert.equal(ws.sent[5].type, "response.create");
   await client.receive({
@@ -191,7 +191,7 @@ test("voice interruption cancels pending actions and drops stale results", async
   assert.equal(ws.sent.at(-2).type, "response.cancel");
   assert.equal(ws.sent.at(-1).item.content[0].image_url, frame);
   await client.receive({ type: "input_audio_buffer.committed" });
-  await client.receive(done(1, [{ action: "click" }]));
+  await client.receive(done(1, [{ action: "click", x: 150, y: 230 }]));
   assert(!events.some(Array.isArray));
   assert.equal(ws.sent.at(-1).type, "response.create");
 });
@@ -202,7 +202,7 @@ test("interrupting a running batch does not end its replacement", async () => {
   });
   ws.open();
   await client.ask("first");
-  const old = client.receive(done(1, [{ action: "click" }]));
+  const old = client.receive(done(1, [{ action: "click", x: 150, y: 230 }]));
   await client.ask("second");
   reject(Error("Cancelled"));
   await old;
@@ -227,7 +227,7 @@ test("Realtime starts a completed call early and executes it only once", async (
     type: "response.created",
     response: { id: "r", metadata: { turn: "1" } },
   });
-  const end = done(1, [local("open calendar")]);
+  const end = done(1, [{ action: "click", x: 210, y: 400 }]);
   const item = { ...end.response.output[0], status: "completed" };
   const event = { type: "response.output_item.done", response_id: "r", item };
   await client.receive({ ...event, response_id: "old" });

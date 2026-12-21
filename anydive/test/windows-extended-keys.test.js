@@ -5,18 +5,51 @@ Object.defineProperty(process, "platform", { value: "win32" });
 const sent = [],
   mouse = [],
   down = new Set();
+let stationary = false,
+  failMove = false,
+  failMoveCount = 0,
+  lastError = 0;
 const user32 = {
   func: (signature) =>
-    signature.includes("GetAsyncKeyState")
-      ? (vk) => (down.has(vk) ? -32768 : 0)
-      : signature.includes("mouse_event")
-        ? (...args) => mouse.push(args)
-        : signature.includes("SendInput")
-          ? (count, input) => {
-              sent.push(Buffer.from(input));
-              return count;
+    signature.includes("GetSystemMetrics")
+      ? (n) => (stationary ? { 76: 0, 77: 0, 78: 2560, 79: 1440 }[n] : 1)
+      : signature.includes("GetCursorPos")
+        ? (b) => {
+            b.writeInt32LE(stationary ? 970 : 0, 0);
+            b.writeInt32LE(stationary ? 511 : 0, 4);
+            return 1;
+          }
+        : signature.includes("SetLastError")
+          ? (value) => {
+              lastError = value;
             }
-          : () => 1,
+          : signature.includes("GetLastError")
+            ? () => lastError
+            : signature.includes("SetCursorPos")
+              ? () => {
+                  if (stationary) return 0;
+                  if (!failMove && !failMoveCount) return 1;
+                  assert.equal(lastError, 0);
+                  lastError = 5;
+                  if (failMoveCount) failMoveCount--;
+                  return 0;
+                }
+              : signature.includes("GetAsyncKeyState")
+                ? (vk) => (down.has(vk) ? -32768 : 0)
+                : signature.includes("SendInput")
+                  ? (count, input) => {
+                      const offset = process.arch === "ia32" ? 4 : 8;
+                      if (!input.readUInt32LE(0))
+                        mouse.push([
+                          input.readUInt32LE(offset + 12),
+                          0,
+                          0,
+                          input.readUInt32LE(offset + 8),
+                        ]);
+                      else sent.push(Buffer.from(input));
+                      return count;
+                    }
+                  : () => 1,
 };
 const koffi = require.resolve("koffi");
 require.cache[koffi] = {
@@ -26,6 +59,69 @@ require.cache[koffi] = {
   exports: { load: () => user32 },
 };
 const driver = require("../app/native");
+
+test("failed Windows movement captures native diagnostics without sending a click", () => {
+  failMove = true;
+  lastError = 87;
+  try {
+    assert.throws(
+      () => driver.move({ x: 381, y: 979 }),
+      (error) => {
+        assert.equal(error.win32Error, 5);
+        assert.match(error.message, /could not move the pointer/);
+        assert.deepEqual(error.nativeDiagnostic.setCursorPos, [
+          { moved: false, error: 5 },
+          { moved: false, error: 5 },
+          { moved: false, error: 5 },
+        ]);
+        assert.equal(error.nativeDiagnostic.sendInput.sent, false);
+        assert.equal(error.nativeDiagnostic.cursorAvailable, true);
+        return true;
+      },
+    );
+    assert.deepEqual(mouse, []);
+  } finally {
+    failMove = false;
+  }
+});
+
+test("replay native stationary first frame at 125% scale with an accepted SendInput", () => {
+  stationary = true;
+  try {
+    const before = { x: 970, y: 511 };
+    driver.move(before);
+    assert.deepEqual(mouse, []);
+    assert.throws(
+      () => driver.move({ x: 964, y: 506 }),
+      (error) => {
+        const diagnostic = error.nativeDiagnostic;
+        assert.equal(error.win32Error, undefined);
+        assert.deepEqual(diagnostic.before, before);
+        assert.deepEqual(diagnostic.actual, before);
+        assert.equal(diagnostic.sameForeground, true);
+        assert.deepEqual(diagnostic.sendInput, {
+          sent: true,
+          sentCount: 1,
+          error: 0,
+        });
+        assert.deepEqual(
+          diagnostic.setCursorPos,
+          Array(3).fill({ moved: false, error: 0 }),
+        );
+        return true;
+      },
+    );
+    assert.deepEqual(mouse.splice(0), [[0xc001, 0, 0, 0]]);
+  } finally {
+    stationary = false;
+  }
+});
+
+test("Windows retries one transient SetCursorPos failure", () => {
+  failMoveCount = 1;
+  assert.doesNotThrow(() => driver.move({ x: 384, y: 354 }));
+  assert.equal(failMoveCount, 0);
+});
 
 test("Pilot recognises its own drag and held modifier but yields to manual input", () => {
   driver.mouseButton({}, true);
@@ -63,6 +159,30 @@ const events = () =>
   sent
     .splice(0)
     .map((b) => ({ vk: b.readUInt16LE(8), flags: b.readUInt32LE(12) }));
+
+test("Windows checks the foreground HWND against Electron's window handle", () => {
+  const handle = (value) => {
+    const buffer = Buffer.alloc(8);
+    buffer.writeBigUInt64LE(BigInt(value));
+    return buffer;
+  };
+  assert.equal(driver.isForeground(handle(1)), true);
+  assert.equal(driver.isForeground(handle(2)), false);
+  assert.equal(driver.isForeground(handle(1).subarray(0, 4)), true);
+  assert.equal(driver.isForeground(handle(0)), undefined);
+  assert.equal(driver.isForeground(Buffer.alloc(2)), undefined);
+  assert.equal(driver.isForeground(1), undefined);
+});
+
+test("Pilot taps the left Windows key once with an extended key up", () => {
+  const { parse } = require("../app/pilot/dsl");
+  const [step] = parse("press META");
+  driver.press(step.text);
+  assert.deepEqual(events(), [
+    { vk: 91, flags: 1 },
+    { vk: 91, flags: 3 },
+  ]);
+});
 
 test("Windows marks navigation keys as extended so Shift survives Num Lock", () => {
   driver.press("shift+home");

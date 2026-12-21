@@ -1,4 +1,7 @@
 const { setTimeout: delay } = require("node:timers/promises");
+// Pointer takeover is for a clear human handoff. Small cursor bumps and
+// settling noise should not interrupt an otherwise valid visual action.
+const takeoverDistance = 120;
 // Smart uses the original strict distance during drags and held modifiers.
 const limits = {
   autonomous: 5,
@@ -36,7 +39,8 @@ function smartMovement() {
       return false;
     }
     const offset = distance(sample.origin, point);
-    if (offset >= 120) return true;
+    if (offset >= takeoverDistance) return true;
+    if (process.platform === "win32") return false;
     if (sample.pending && now - changed >= 225) {
       sample.pending = false;
       started = undefined;
@@ -91,6 +95,59 @@ function watchMovement(mode) {
 
 const movementPause = "Paused · Pointer moved";
 class Takeover extends Error {}
+
+// An unavailable input desktop is recoverable by the user, not by replaying
+// a batch against whatever window becomes active next.
+class WindowsInputError extends Error {
+  constructor(message, win32Error) {
+    super(message);
+    this.win32Error = win32Error || undefined;
+  }
+}
+
+class WindowsPointerStalled extends WindowsInputError {
+  constructor(cause) {
+    super(
+      "Paused · The pointer stayed in place. No click was sent. Navigate to the target manually, then resume.",
+    );
+    this.cause = cause;
+    this.recovery =
+      "The pointer stayed in place. No click or following input was sent. Inspect the new screenshot. Prefer a visible, focused keyboard navigation path if safe. Do not repeat the failed move or bypass input restrictions. If manual navigation is needed, explain the specific step.";
+  }
+}
+
+// SendInput can accept an absolute move without the cursor ever following it.
+// Wait only for that move, never inject another input while it is pending.
+async function settleWindowsMove(error, driver, signal, check) {
+  const info = error.nativeDiagnostic;
+  if (
+    !(error instanceof WindowsInputError) ||
+    error.win32Error ||
+    !info?.sameForeground ||
+    !info.sendInput?.sent ||
+    !info.cursorAvailable ||
+    !info.before ||
+    !info.actual ||
+    !info.target
+  )
+    throw error;
+  const same = (a, b) => a.x === b.x && a.y === b.y;
+  if (!same(info.before, info.actual)) throw error;
+  const deadline = performance.now() + 180;
+  for (;;) {
+    await delay(15, null, { signal });
+    const current = driver.cursorPosition();
+    if (driver.active() !== error.foreground) throw error;
+    if (same(info.target, current)) {
+      return;
+    }
+    if (!same(info.before, current)) throw new Takeover(movementPause);
+    await check();
+    if (performance.now() >= deadline) {
+      throw new WindowsPointerStalled(error);
+    }
+  }
+}
 
 // Discard the obsolete part of a visual plan, keeping the task and its history.
 class Reobserve extends Error {
@@ -258,6 +315,9 @@ function windowsTyping(held, ignored) {
 }
 
 module.exports = {
+  WindowsInputError,
+  WindowsPointerStalled,
+  settleWindowsMove,
   Reobserve,
   Takeover,
   inputReason,

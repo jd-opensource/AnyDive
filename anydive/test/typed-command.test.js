@@ -42,11 +42,11 @@ test("a late typed command failure cannot stop its replacement", async (t) => {
   stub("../app/controls/platform", { platformAccess: () => ({ close() {} }) });
   stub("../app/providers", {
     visionKeys: () => ({ clear() {} }),
-    availableKey: () => "chatgpt",
-    readKey: () => "",
+    availableKey: () => "api",
+    readKey: () => "fixture",
     modelSettings: () => ({}),
   });
-  stub("../app/codex", { Subscription: Client });
+  stub("../app/realtime", Client);
   require("../app/main");
   const [command] = ipcMain.listeners("command");
   const first = command(null, "Describe this picture");

@@ -51,6 +51,27 @@ test("Visibility.park ignores a destroyed window instead of throwing", () => {
   assert.doesNotThrow(() => visibility.restore());
 });
 
+test("a stale local focus flag cannot leave the bar over a Windows click target", () => {
+  let foreground = false;
+  let visible = true;
+  const bar = {
+    isFocused: () => !foreground,
+    isVisible: () => visible,
+    isDestroyed: () => false,
+    getBounds: () => ({ x: 10, y: 10, width: 100, height: 40 }),
+    hide: () => (visible = false),
+    showInactive: () => (visible = true),
+  };
+  const visibility = new Visibility(bar, () => foreground);
+  const target = { x: 30, y: 20 };
+  assert.equal(visibility.park(target), true);
+  assert.equal(visible, false);
+  visibility.restore();
+  foreground = true;
+  assert.equal(visibility.park(target), false);
+  assert.equal(visible, true);
+});
+
 test("watchActiveWindow polls unfocused live windows and stops safely on destroy or stop()", async () => {
   const win = fakeWindow();
   let reads = 0;

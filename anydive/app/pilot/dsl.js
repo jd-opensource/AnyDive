@@ -4,7 +4,11 @@ const description = [
   "Use desktop for one ordered batch of up to 16 commands. One per line. Coordinates are integers 0..1000 per axis on the FULL selected display, origin top left, not pixels or crop coordinates. Never use app APIs.",
   "move X,Y [fast|balanced|deliberate], move +DX,-DY (both signed), click [X,Y], double [X,Y], right [X,Y], down, up, drag X,Y [speed], scroll DY[,DX] (+DY up), press KEY, hotkey MOD+KEY (cmd,ctrl,alt,shift), keydown MOD, keyup MOD, release. Balance held inputs in this batch. drag alone presses, moves and releases.",
   'type "text" or paste "text" (JSON quoted, escape newlines). sleep MS (0..5000), wait TIME (monotonic ms within 5 seconds), inspect [X,Y,W,H] for HD, observe [MS] for a fresh frame (short settle after input, full interval when watching without input), display INDEX to switch displays. End batch at inspect/observe/display. You receive a fresh image after each batch automatically.',
-  'label X,Y "text", box/circle/highlight X,Y,W,H, line/arrow X1,Y1,X2,Y2, clear. Before ANY destructive UI action (including a delete click or confirming deletion) put delete "exact items to delete" on the immediately preceding line. This marks the next action for human approval. Never split deletion to avoid approval. done "summary" only after verifying the result.',
+  'label X,Y "text", box/circle/highlight X,Y,W,H, line/arrow X1,Y1,X2,Y2, clear. Before ANY destructive UI action (including a delete click or confirming deletion) put delete "exact items to delete" on the immediately preceding line.' +
+    (process.platform === "win32"
+      ? " Never split deletion from its marker."
+      : " This marks the next action for human approval. Never split deletion to avoid approval.") +
+    ' done "summary" only after verifying the result.',
 ].join("\n");
 const verbs =
   "move click double right down up drag scroll press hotkey keydown keyup release type paste sleep wait inspect observe display label box circle highlight line arrow clear delete done".split(
@@ -47,7 +51,8 @@ const coordinates = [
 ].join(" ");
 const instructions =
   (process.platform === "win32"
-    ? "You operate Windows by sight. Use ctrl for shortcuts and meta for the Windows key. If a step did not work, inspect the new screen and try a different visible path when safe. Check for prior success before any retry. Never repeat a submission with an uncertain outcome."
+    ? "You operate Windows by sight. Use ctrl for shortcuts and meta for the Windows key. If a step did not work, inspect the new screen and try a different visible path when safe. Check for prior success before any retry. Never repeat a submission with an uncertain outcome." +
+      require("../windows/visual").instructions
     : "You operate macOS by sight.") +
   "\n" +
   coordinates +
@@ -60,14 +65,15 @@ function destructive(key) {
     /^(?=.*(?:cmd|primary|meta)\+).*backspace$/.test(key)
   );
 }
-function parse(input) {
+function parseAll(input, platform = process.platform) {
   if (typeof input !== "string" || !input.trim() || input.length > 16000)
     throw Error("Invalid command text");
   const rows = input.trim().split(/\r?\n/);
   if (rows.length > 16) throw Error("Limit 16 lines");
   const steps = [],
     held = new Set();
-  let deletion = "",
+  let startMenu,
+    deletion = "",
     down = false;
   for (const [i, line] of rows.entries()) {
     const [action, ...parts] = line.trim().split(" ");
@@ -162,6 +168,16 @@ function parse(input) {
       }
       case "hotkey":
       case "press":
+        if (
+          platform === "win32" &&
+          action === "press" &&
+          /^(meta|win|windows)$/i.test(rest)
+        ) {
+          if (held.size || down || deletion) fail();
+          startMenu ??= { line: i + 1, count: steps.length + 1 };
+          s.text = "meta";
+          break;
+        }
         s.text = normalizeChord(rest);
         if (!s.text) fail("Use a supported key or shortcut such as ctrl+a.");
         if (destructive([...held, s.text].join("+"))) s.deletion = rest;
@@ -170,7 +186,7 @@ function parse(input) {
       case "keyup": {
         if (!modifiers.has(rest)) fail();
         const key =
-          rest === "primary" && process.platform === "win32"
+          rest === "primary" && platform === "win32"
             ? "ctrl"
             : rest === "cmd" || rest === "primary"
               ? "meta"
@@ -237,12 +253,16 @@ function parse(input) {
     throw Error(
       "Release all held inputs and complete deletion markers in the batch",
     );
+  if (platform === "win32") require("../windows/visual").validateWindows(steps);
   if (
     inspect(
       steps.map((s) => (s.action === "paste" ? { ...s, action: "type" } : s)),
+      platform,
     ).includes("deny")
   )
     throw Error("Blocked unsafe shell input.");
+  // Validate even the predicted tail. Keep the source line separate from
+  // the step count because a deletion marker occupies a line of its own.
   const last = steps.at(-1);
   if (last?.action === "observe" && steps.length > 1) {
     const prior = steps.at(-2);
@@ -265,9 +285,23 @@ function parse(input) {
     )
       last.ms = Math.min(last.ms, 250);
   }
-  return steps;
+  return { steps, startMenu };
+}
+function parse(input, platform = process.platform) {
+  return parseAll(input, platform).steps;
+}
+function planBatch(input, platform = process.platform) {
+  const result = parseAll(input, platform);
+  if (!result.startMenu) return { steps: result.steps };
+  const rows = input.trim().split(/\r?\n/);
+  return {
+    steps: result.steps.slice(0, result.startMenu.count),
+    commands: rows.slice(0, result.startMenu.line).join("\n"),
+    discarded: rows.slice(result.startMenu.line).join("\n"),
+  };
 }
 module.exports = {
+  planBatch,
   parse,
   tool,
   desktopFunction,

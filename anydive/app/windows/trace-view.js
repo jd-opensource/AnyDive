@@ -35,7 +35,6 @@ const traceView = (() => {
         rejected: "Rejected",
         retry: "Rejected · Retrying",
         replan: "Replanning",
-        preview: "Preview",
         interrupted: "Interrupted",
         failed: "Failed",
         running: "Running",
@@ -78,7 +77,8 @@ const traceView = (() => {
       append(
         "p",
         (row.line ? tr("Line {line}", { line: row.line }) + " · " : "") +
-          tr(row.detail),
+          tr(row.detail) +
+          (row.win32Error ? " (Win32 " + row.win32Error + ")" : ""),
       );
     if (update) previous.replaceWith(entry);
     else list.append(entry);

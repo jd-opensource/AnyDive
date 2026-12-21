@@ -4,7 +4,12 @@ const defaultPrompt = input.placeholder;
 let commandDone;
 function applyLanguage(settings) {
   showMode(settings.dryRun);
-  if (settings.platform === "win32") windowsBar.init();
+  if (settings.platform === "win32") {
+    windowsBar.init();
+    $("pilotInputNotice").textContent = tr(
+      "Screen capture runs during tasks. Keyboard and mouse actions run automatically. Sending and deleting can happen without a confirmation prompt. Press Esc to pause or open the command bar to add instructions.",
+    );
+  }
   const entry = settings.languages.find((l) => l.id === settings.language);
   commandDone = entry?.status?.done;
   input.lang = $("answer").lang = entry?.id || "";
@@ -40,8 +45,10 @@ const voicePlayback = new VoicePlayback(
   () => stream?.getAudioTracks()[0],
 );
 let narrating = false,
-  waiting = false;
+  waiting = false,
+  activeQuestion;
 function questionCard(data) {
+  activeQuestion = data?.id;
   waiting = !!data;
   $("clarify").hidden = !waiting;
   $("clarifyOptions").replaceChildren();
@@ -56,10 +63,10 @@ function questionCard(data) {
       btn.type = "button";
       btn.textContent = option;
       btn.onclick = () => {
-        if (!waiting) return;
+        if (!waiting || activeQuestion !== data.id) return;
         for (const button of $("clarifyOptions").children)
           button.disabled = true;
-        anydive.send("command", option);
+        anydive.send("command", option, data.id);
       };
       $("clarifyOptions").append(btn);
     }
@@ -130,8 +137,10 @@ function refresh() {
   showReplyMode();
   const text = !!input.value.trim();
   const textOnly =
-    prefs?.provider === "deepseek" &&
-    !(prefs.platform === "darwin" && prefs.deepseekRealtime);
+    (prefs?.provider === "deepseek" && !prefs.deepseekRealtime) ||
+    (prefs?.platform === "win32" &&
+      (prefs.provider === "vercel" ||
+        (prefs.provider === "custom" && !prefs.replyControl)));
   const vision = $("vision");
   if (vision) {
     vision.hidden = !prefs?.visionProvider;
@@ -277,7 +286,7 @@ $("command").onsubmit = async (e) => {
   e.preventDefault();
   if (!$("settings").hidden) return;
   if (input.value.trim()) {
-    anydive.send("command", input.value);
+    anydive.send("command", input.value, activeQuestion);
     input.value = "";
     refresh();
   } else if (voice) anydive.send("stop");
@@ -400,6 +409,14 @@ anydive.on("ui", async (name, data) => {
       displayModel(prefs.provider, data);
       break;
     case "focus":
+      if (data && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+        panel.animate(
+          [
+            { opacity: 0.4, translate: "0 -5px" },
+            { opacity: 1, translate: "0 0" },
+          ],
+          { duration: 260, easing: "ease-out" },
+        );
       input.focus();
       break;
     case "question":

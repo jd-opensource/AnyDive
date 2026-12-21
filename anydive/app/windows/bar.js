@@ -1,20 +1,15 @@
 const windowsBar = (() => {
   let expanded = sessionStorage.getItem("expanded") !== "false";
   const layout = () => {
-    const mode = busy ? "activity" : expanded ? "composer" : "compact";
-    panel.dataset.mode = mode;
-    $("activity").hidden = !busy;
-    $("expand").hidden = busy;
-    $("expand").setAttribute("aria-expanded", String(expanded));
-    $("runTask").hidden = $("targetRow").hidden = busy || !expanded;
+    const active = busy && !waiting;
+    const compose = expanded || waiting;
+    panel.dataset.mode = active ? "activity" : compose ? "composer" : "compact";
+    $("activity").hidden = !active;
+    $("expand").hidden = busy || waiting;
+    $("expand").setAttribute("aria-expanded", String(compose));
+    $("runTask").hidden = $("targetRow").hidden = active || !compose;
     $("runTask").disabled = !input.value.trim();
-    $("scope").disabled = voice;
-    $("apps").disabled = voice || !!prefs.selectedWindow;
-    $("apps").title = tr(
-      prefs.selectedWindow
-        ? "Select Entire desktop to open another app."
-        : "Open an installed app",
-    );
+    $("scope").disabled = voice || busy || waiting;
     if (!expanded || busy || voice) closeList();
     resizeBar();
   };
@@ -23,7 +18,6 @@ const windowsBar = (() => {
     generation++;
     $("windowsList").hidden = true;
     $("windowsChoices").replaceChildren();
-    $("apps").setAttribute("aria-expanded", "false");
     $("scope").setAttribute("aria-expanded", "false");
   }
   function toggle() {
@@ -32,16 +26,14 @@ const windowsBar = (() => {
     layout();
     input.focus();
   }
-  async function choose(apps) {
-    const trigger = $(apps ? "apps" : "scope");
+  async function choose() {
+    const trigger = $("scope");
     const visible = trigger.getAttribute("aria-expanded") === "true";
     closeList();
     if (visible) return;
     const id = generation;
     try {
-      const entries = await anydive.invoke(
-        apps ? "windows:apps" : "windows:list",
-      );
+      const entries = await anydive.invoke("windows:list");
       if (
         id !== generation ||
         busy ||
@@ -50,9 +42,7 @@ const windowsBar = (() => {
         !$("settings").hidden
       )
         return;
-      const targets = apps
-        ? entries.map((name) => ({ name }))
-        : [{ id: null, name: tr("Entire desktop") }, ...entries];
+      const targets = [{ id: null, name: tr("Entire desktop") }, ...entries];
       const search = $("findWindow"),
         list = $("windowsChoices");
       search.value = "";
@@ -65,12 +55,6 @@ const windowsBar = (() => {
           entry.textContent = entry.title = item.name;
           entry.onclick = async () => {
             closeList();
-            if (apps) {
-              input.value = "open " + item.name;
-              refresh();
-              input.focus();
-              return;
-            }
             try {
               setTarget(await anydive.invoke("windows:select", item.id));
             } catch (e) {
@@ -100,6 +84,9 @@ const windowsBar = (() => {
     if (panel.classList.contains("windows")) return;
     panel.classList.add("windows");
     $("vision").remove();
+    $("modeBadge").remove();
+    $("dryRun").closest("label").remove();
+    $("dryHint").remove();
     // Keep the endpoint in place as its voice options appear.
     $("cloudVoice").before($("customBase"));
     $("model").after($("cloudVoice"));
@@ -121,6 +108,15 @@ const windowsBar = (() => {
     );
     $("expand").onclick = toggle;
     $("runTask").onclick = () => $("command").requestSubmit();
+    {
+      const container = $("clarifyOptions");
+      container.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") e.preventDefault();
+      });
+      container.addEventListener("keyup", (e) => {
+        if (e.key === "Enter" && e.target.matches("button")) e.target.click();
+      });
+    }
     // The native takeover guard sees Enter as held until keyup. Keep the
     // keystroke in the composer, including repeats, before handing off focus.
     let submitting = false;
@@ -136,8 +132,7 @@ const windowsBar = (() => {
     });
     input.addEventListener("blur", () => (submitting = false));
     input.addEventListener("input", () => (submitting = false));
-    $("scope").onclick = () => choose(false);
-    $("apps").onclick = () => choose(true);
+    $("scope").onclick = choose;
     input.addEventListener("focus", closeList);
     $("gear").addEventListener("click", closeList);
   }
@@ -157,7 +152,7 @@ const windowsBar = (() => {
     layout();
   }
   function action(name) {
-    $("verb").textContent = tr(prefs.dryRun ? "Preview" : "Control");
+    $("verb").textContent = tr("Control");
     $("progress").textContent = tr(
       {
         click: "Click",
@@ -178,7 +173,7 @@ const windowsBar = (() => {
   }
   function status(text) {
     if (!busy) return;
-    $("verb").textContent = tr(prefs.dryRun ? "Preview" : "Control");
+    $("verb").textContent = tr("Control");
     $("progress").textContent = text || tr("Working");
   }
   return { init, update, action, status };

@@ -3,6 +3,19 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { setImmediate: flush } = require("node:timers/promises");
 const { Gemini } = require("../app/gemini");
+test("Windows visual turns never substitute a local gesture or OCR lookup", () => {
+  const client = {
+    visualOnly: true,
+    screen: { previous: "frame" },
+    findLabel: assert.fail,
+  };
+  for (const text of ["scroll down", "press space", "highlight the button"]) {
+    const turn = {};
+    Gemini.prototype.expect.call(client, turn, text);
+    assert.equal(turn.builtin, null);
+    assert.equal(turn.reading, undefined);
+  }
+});
 const {
   defaults,
   saveConfig,
@@ -332,7 +345,12 @@ test("an invalid later call prevents the entire group from running", async (t) =
   });
   await flush();
   assert.deepEqual(actions, []);
-  assert.match(errors[0], /Unsupported action/);
+  assert.match(
+    errors[0],
+    process.platform === "win32"
+      ? /available keyboard or pointer/
+      : /Unsupported action/,
+  );
   assert.equal(ws.readyState, 3);
 });
 test("tool cancellation aborts in-flight work and late tool feedback", async (t) => {

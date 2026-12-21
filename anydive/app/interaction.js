@@ -48,7 +48,7 @@ function readOnly(text) {
 function resume(text) {
   return (
     typeof text === "string" &&
-    /^(?:继续(?:吧|啊|刚才的任务)?|接着做|continue|resume|go on)[。.!！?？]*$/iu.test(
+    /^(?:继续(?:吧|啊|执行|任务|刚才的任务)?|接着做|continue(?: task)?|resume|go on)[。.!！?？]*$/iu.test(
       text.trim(),
     )
   );
@@ -76,4 +76,10 @@ const instructions =
   " When a user narrows an answer (for example, “说标题就行”), use the prior answer and reply only with the requested detail. Voice and text can be either conversation or a request to act. For questions, explanations, summaries or comparisons about the current page or previous result, answer using the current screenshot and conversation. Do not click, type, navigate or continue an earlier task just to answer. Explain when the visible evidence is insufficient. Only use desktop tools when the latest user request calls for an action.";
 const answerOnly =
   "Honor concise follow-ups such as “说标题就行” by returning only the requested title. Answer the user's current question using the conversation and current screenshot when available. This is a read-only conversation turn: do not operate the desktop or resume earlier actions. Keep any unfinished task paused. If the visible evidence is insufficient, say so or ask one clarifying question. Use the user's language.";
-module.exports = { readOnly, resume, replyKind, instructions, answerOnly };
+module.exports = {
+  readOnly,
+  resume,
+  replyKind,
+  instructions,
+  answerOnly,
+};

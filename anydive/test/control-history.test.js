@@ -42,7 +42,9 @@ test("History persists bounded, redacted rows and handles interrupted runs", asy
     retries: [],
   });
   await h.flush();
-  assert.equal(fs.statSync(h.file).mode & 0o777, 0o600);
+  // Windows emulates mode bits. The encrypted round trip is checked below.
+  if (process.platform !== "win32")
+    assert.equal(fs.statSync(h.file).mode & 0o777, 0o600);
   const copy = new ControlHistory(h.file, fake);
   await copy.ready;
   assert.equal(copy.rows.length, 50);

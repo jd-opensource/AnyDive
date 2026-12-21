@@ -1,4 +1,7 @@
-const { tool } = require("./commands");
+const { tool } =
+  process.platform === "win32"
+    ? require("./vision-desktop")
+    : require("./commands");
 const { instructions } = require("./realtime");
 
 function prompt(preferences) {

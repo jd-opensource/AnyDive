@@ -29,14 +29,24 @@ function fromReply(value) {
     .trim();
   if (/^(?:>|```|~~~)/u.test(last)) return;
   const plain = last.replace(/[*_]/gu, "").trim();
-  if (!/[?？]$/u.test(plain)) return;
   const sentence =
     plain
       .split(/[。！？.!?\n]/u)
       .filter(Boolean)
-      .at(-1) || "";
+      .at(-1)
+      ?.trim() || "";
+  if (
+    /(?:^|[，,]\s*)(?:请(?:您|你)?(?:确认(?:$|是否|后|一下|继续|执行|打开)|回复[“「"]?确认[”」"]?(?:后)?继续)|please confirm\b)/iu.test(
+      sentence,
+    )
+  )
+    return { question: text, options: [] };
+  if (!/[?？]$/u.test(plain)) return;
   if (/[“”「」『』"`]/u.test(sentence)) return;
   const directed =
+    /(?:^|[，,]\s*)(?:请问)?(?:(?:是否|可以|能否)?确认|是否(?:现在|直接|为您|帮你|帮您)?(?:打开|执行|进入)|需要我|要继续吗|继续执行吗|confirm\b)/iu.test(
+      sentence,
+    ) ||
     /(?:你|您).{0,80}(?:想|希望|需要|选择|选|倾向|要|用|确认|打算|方便|愿意|指的是|说的是|提到的是)|(?:要不要|是否需要|是否继续|可以继续|选.{1,40}还是|保存到哪|使用哪|用哪种)/u.test(
       sentence,
     ) ||

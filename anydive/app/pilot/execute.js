@@ -1,5 +1,9 @@
 const { setTimeout: delay } = require("node:timers/promises");
-const { actionGuard, watchClicks } = require("../input-guard");
+const {
+  actionGuard,
+  watchClicks,
+  settleWindowsMove,
+} = require("../input-guard");
 const marks = ["box", "label", "highlight", "arrow", "line", "circle", "clear"];
 function sendsInput({ action }) {
   return (
@@ -91,11 +95,17 @@ async function execute(steps, ctx, signal, receipt) {
       const previous = await check();
       const u = i / frames,
         t = u * u * (3 - 2 * u);
-      last = {
+      const next = {
         x: Math.round(from.x + (to.x - from.x) * t),
         y: Math.round(from.y + (to.y - from.y) * t),
       };
-      driver.move(last, down);
+      try {
+        driver.move(next, down);
+      } catch (error) {
+        if (down || held.size || s.deletion) throw error;
+        await settleWindowsMove(error, driver, signal, check);
+      }
+      last = next;
       if (ctx.postedMoves) postedFrom = previous;
       await delay(ms ? ms / frames : 8, null, { signal });
     }
@@ -241,7 +251,7 @@ async function execute(steps, ctx, signal, receipt) {
           "scroll",
         ].includes(s.action)
       )
-        await wait(40);
+        await wait(s.action === "press" && s.text === "meta" ? 250 : 40);
     }
   } finally {
     signal.removeEventListener("abort", release);

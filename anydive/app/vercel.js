@@ -29,11 +29,13 @@ class WhisperGateway extends ChatCompletions {
 
   constructor(...args) {
     super(...args);
+    if (this.constructor.textOnly) return;
     this.speech.useLocalTranscription((audio, signal) =>
       transcribe(audio, this.request, signal, this.language),
     );
   }
   voiceReady() {
+    if (this.constructor.textOnly) return Promise.reject(Error("Text only"));
     return ready("whisper", this.request);
   }
 }
@@ -53,17 +55,17 @@ class CustomGateway extends WhisperGateway {
 }
 
 class WindowsGateway extends CustomGateway {
+  async voiceReady() {
+    throw Error("Choose OpenAI realtime voice in Settings.");
+  }
   static visualDesktop = require("./vision-desktop");
 
-  async voiceReady() {
-    try {
-      await super.voiceReady();
-    } catch {
-      throw Error(
-        "Check OpenAI realtime voice in Settings or start local Whisper.",
-      );
-    }
-  }
+  static textOnly = true;
+}
+
+class WindowsVercel extends Vercel {
+  static textOnly = true;
+  static visualDesktop = require("./vision-desktop");
 }
 
 class OpenAIResponses extends WhisperGateway {
@@ -73,7 +75,13 @@ class OpenAIResponses extends WhisperGateway {
   static visualDesktop = require("./vision-desktop");
 }
 
+class WindowsResponses extends OpenAIResponses {
+  static textOnly = true;
+}
+
 module.exports = {
+  WindowsResponses,
+  WindowsVercel,
   Vercel,
   CustomGateway,
   WindowsGateway,

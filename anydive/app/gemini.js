@@ -1,7 +1,11 @@
 const WebSocket = require("ws");
 const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
-const { validate, local } = require("./commands");
+const { local } = require("./commands");
+const { validate } =
+  process.platform === "win32"
+    ? require("./vision-desktop")
+    : require("./commands");
 const { matchLabel, readWords } = require("./pointing");
 const { isLoud } = require("./speech");
 const { google, router } = require("./gemini-wire");
@@ -269,13 +273,13 @@ class Gemini {
       .trim()
       .replace(/[.!?]+$/, "")
       .trim();
-    const step = local(text, this.language);
+    const step = this.visualOnly ? null : local(text, this.language);
     turn.builtin =
       step?.action === "scroll" || /^press space$/i.test(text) ? step : null;
     turn.target = /^(?:point (?:at|to)|highlight) (?:the )?(.{1,120})$/i.exec(
       text,
     )?.[1];
-    if (turn.target && this.screen?.previous) {
+    if (!this.visualOnly && turn.target && this.screen?.previous) {
       turn.reading = this.findLabel(
         this.screen.previous,
         turn.target,
