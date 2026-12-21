@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from ..models import Models
 from . import diagnostics as log, watch
 from .controller import Controller
-from ..models import Models
 from .live import Live, session_update
 from .model import OpenAI
 from .phone import Phone
@@ -63,6 +63,23 @@ class TestRequestHistory(unittest.IsolatedAsyncioTestCase):
                          [f"测试 {i}" for i in range(1, 24)])
         self.assertNotIn("data:image", self.trace.read_text())
         self.assertNotIn("测试", self.output.getvalue())
+
+    async def test_interrupted_utterance_uses_selected_model_and_no_history(self):
+        model = OpenAI("local-placeholder", Models(vision="test-vision"))
+        self.addAsyncCleanup(model.http.close)
+        text = "跟小刘聊天，说早上好"
+        with patch.object(model, "request_text", new_callable=AsyncMock) as send:
+            send.return_value = "REQUEST"
+            self.assertFalse(await model.review_utterance("确认发送"))
+            send.assert_not_awaited()
+            self.assertTrue(await model.review_utterance(text))
+            data = send.await_args.args[0]
+            self.assertEqual(data["model"], "test-vision")
+            self.assertEqual(data["input"], text)
+            self.assertFalse(data["store"])
+            self.assertNotIn("reasoning", data)
+            send.return_value = "REQUEST extra"
+            self.assertFalse(await model.review_utterance(text))
 
     async def test_real_transport_and_realtime_share_images(self):
         async def respond(request):
@@ -126,7 +143,7 @@ class TestRequestHistory(unittest.IsolatedAsyncioTestCase):
         previous = self.phone.frame
         self.phone.publish(frame(2, "gray"))
         with patch.object(model.http, "post", side_effect=ConnectionError()):
-            for extra in ({}, {"watch": True}, {"prepare_message": True}):
+            for extra in ({}, {"watch": True}, {"submission_limit": "preview"}):
                 with self.assertRaises(ConnectionError):
                     await model.decide(self.phone.frame, dict(
                         current_request="测试", action_plan=True, past_frames=[previous], **extra))
@@ -134,6 +151,25 @@ class TestRequestHistory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["frames"] for row in requests], [[2], [1, 2], [1, 2]])
         self.assertIn("keyboard action", requests[0]["instructions"])
         self.assertNotIn("keyboard action", requests[-1]["instructions"])
+
+    async def test_only_exact_duplicates_dropped_from_android_plans(self):
+        model = OpenAI("local-placeholder")
+        self.addAsyncCleanup(model.http.close)
+        first = self.phone.frame
+        self.phone.publish(frame(2))
+        self.assertEqual(first.jpeg, self.phone.frame.jpeg)
+        context = dict(current_request="测试", action_plan=True, past_frames=[first])
+        with patch.object(model, "request_text", new=AsyncMock(return_value="wait")) as send:
+            for extra in ({}, {"watch": True}, {"checkpoint": True}):
+                await model.decide(self.phone.frame, {**context, **extra})
+            self.phone.publish(frame(3, "gray"))
+            await model.decide(self.phone.frame, context)
+        inputs = [c.args[0]["input"][0]["content"] for c in send.await_args_list]
+        self.assertEqual([sum(p["type"] == "input_image" for p in parts) for parts in inputs],
+                         [1, 2, 2, 2])
+        self.assertEqual([row["frames"] for row in self.records() if row["event"] == "model.request"],
+                         [[2], [1, 2], [1, 2], [1, 3]])
+        self.assertEqual(context["past_frames"], [first])
 
     async def test_no_request_write_no_screenshot(self):
         model = OpenAI("local-placeholder")

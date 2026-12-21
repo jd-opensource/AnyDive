@@ -25,6 +25,11 @@ class Frame:
     when: float
 
 
+def invalidated(device, frame):
+    """A capture gap invalidates old decisions even if the same pixels reappear."""
+    return frame is not None and frame.seq <= getattr(device, "hidden_through", -1)
+
+
 def changed(a, b):
     # Ignore the status bar, but detect even local changes such as one digit.
     if a.image.size != b.image.size:
@@ -33,6 +38,42 @@ def changed(a, b):
     region = (0, round(h * 32 / H), w, round(h * 906 / H))
     diff = ImageChops.difference(a.image, b.image).crop(region).convert("L")
     return sum(diff.histogram()[48:]) > 135 or ImageStat.Stat(diff).mean[0] > 2
+
+
+def swipe_changed(a, b, gesture):
+    """Track the dragged strip, including small digits, independently of other panes."""
+    if a is b:
+        return False
+    if isinstance(gesture, str) or a.image.size != b.image.size:
+        return changed(a, b)
+    w, h = a.image.size
+    x1, y1, x2, y2, _ = gesture
+    margin = max(24, round(min(w, h) * .09))
+    region = (max(0, min(x1, x2) - margin), max(0, min(y1, y2) - margin),
+              min(w, max(x1, x2) + margin), min(h, max(y1, y2) + margin))
+    diff = ImageChops.difference(a.image.crop(region), b.image.crop(region)).convert("L")
+    return sum(diff.histogram()[48:]) > 48 or ImageStat.Stat(diff).mean[0] > 2
+
+
+def press_highlight(a, b):
+    """Detect a broad change in shading with almost no changed text or edges."""
+    if a.image.size != b.image.size:
+        return False
+    w, h = a.image.size
+    diff = ImageChops.difference(a.image, b.image).crop((0, h//25, w, h-h//20))
+    bins = diff.convert("L").histogram()
+    return sum(bins[24:]) > w*h*.012 and sum(bins[64:]) < 60
+
+
+def unchanged_row(before, after, point):
+    """A fresh sequence number alone does not invalidate an ordinary tap."""
+    if after is None or before is None or changed(before, after):
+        return False
+    w, h = before.image.size
+    _, y = point
+    margin = max(24, round(h * .055))
+    band = (0, max(0, y - margin), w, min(h, y + margin))
+    return before.image.crop(band).tobytes() == after.image.crop(band).tobytes()
 
 
 class Android:

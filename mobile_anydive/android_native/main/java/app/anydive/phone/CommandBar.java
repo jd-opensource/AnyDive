@@ -182,7 +182,7 @@ final class CommandBar {
                     }
                 });
         stop = button(R.drawable.ic_end, "结束共享和收音", 40);
-        stop.setOnClickListener(v -> session.end("已停止共享和收音"));
+        stop.setOnClickListener(v -> session.stopSharing());
         reply = new TextView(session);
         reply.setBackground(round(0xfaf8faff, 0, 16));
         reply.setTextColor(0xff18284d);
@@ -291,12 +291,13 @@ final class CommandBar {
         reply.setVisibility(View.GONE);
     }
 
-    void message(String text) {
-        if (compact || session.editing || text.isEmpty()) return;
+    boolean message(String text) {
+        if (compact || session.editing || text.isEmpty()) return false;
         reply.setText(text);
         reply.setVisibility(View.VISIBLE);
         root.removeCallbacks(dismiss);
         root.postDelayed(dismiss, 12000);
+        return true;
     }
 
     void working(boolean value) {

@@ -6,6 +6,8 @@ Use an Android 13+ test phone on the same trusted LAN as your Mac. The phone sha
 
 **Start in read-only mode.** Once you enable device control, the agent can act across apps. Fast mode uses the latest screenshot for ordinary navigation and may miss a target while the screen changes. Explicit requests to send messages or monitor and reply can send without further confirmation and overwrite existing drafts. Use a test account. Stopping a task cannot undo actions already taken.
 
+**Testing this branch.** If you have checked out this branch, skip the preview clone command below. Install or update the Python dependencies in the repository root, run `make phone-vision`, then build the APK with `make phone-apk` from the same checkout. Local builds and preview builds have different signatures and cannot replace each other in place. The voice, recipient, draft and screen recovery changes below require the matching client and backend.
+
 ## Set up the Mac
 
 Use Python 3.11+, Swift from Xcode Command Line Tools and OpenSSL with support for `req -addext`. For a new installation, get the backend source that matches the preview APK.
@@ -56,7 +58,11 @@ make phone ARGS="--host 192.168.1.20 --port 8877"
 
 ## How voice and screen input work together
 
-When you say “tap the second one,” Realtime uses recent screenshots to identify the option you mean. The app uses transcripts only for captions. In duplex mode, the controller can plan the next step early. It waits for the complete instruction from Realtime before deciding whether to act.
+When you say “tap the second one,” Realtime uses recent screenshots to identify the option you mean. In duplex mode, the controller can plan the next step early.
+
+In continuous sessions, the controller uses transcripts to check instructions split by short pauses and to verify recipient names. If a silent segment interrupts a request, the Mac may make an additional model call to check whether the previous segment was a complete instruction. Recovered direct messages require recipient review and confirmation before sending.
+
+When the shared screen briefly goes black, the phone pauses screen and audio uploads and invalidates pending actions from earlier frames. If the screen returns within two seconds, the controller uses the fresh frame. Otherwise, sharing ends and you must restart it manually.
 
 What happens when you speak again depends on your session settings.
 
@@ -67,6 +73,13 @@ What happens when you speak again depends on your session settings.
 Say “stop” to cancel tasks and monitors. To stop sharing the screen and microphone immediately, tap **停止共享和收音**.
 
 The [Realtime session](realtime.py) sends speech and screen updates over one WebSocket. It keeps the three most recent screenshots to help interpret voice commands. The [phone session](native/live.py) routes commands to a separate [visual planner](native/model.py). For everyday navigation, the planner uses only the latest screenshot. Monitoring and messaging tasks can also use earlier frames.
+
+## Messages and monitoring
+
+- For a draft, say “只写草稿，不要发”. To review before sending, say “发送前让我确认”. Stay in the same conversation and confirm with “确认发送” within 90 seconds.
+- For a spoken WeChat direct chat request or an ambiguous name, say or type “收件人是” followed by the full name within 60 seconds. Suggestions come only from the shared screen. Choosing a suggestion still requires draft review.
+- For voice messages addressed to a specific person or group, writing pauses if the phone cannot verify an empty field. To replace a draft intentionally, start the instruction with “替换原草稿，”.
+- In a continuous session, say “持续监控当前画面，有变化只提醒我” for notifications only. Explicit auto-reply instructions can send messages directly.
 
 ## Diagnostics
 

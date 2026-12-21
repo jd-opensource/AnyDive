@@ -15,8 +15,8 @@ from time import monotonic
 from aiohttp import WSMsgType, web
 from PIL import Image
 
-from . import diagnostics as log, messaging, vision
-from ..android import Frame, H, W, changed
+from . import diagnostics as log, safety, vision
+from ..android import Frame, H, W, changed, invalidated, press_highlight, swipe_changed, unchanged_row
 from .controller import Controller, UnsupportedAction
 from .parallel import ParallelSession
 from .live import Live
@@ -37,6 +37,7 @@ UNAVAILABLE = {
     "no_enter": "此系统不支持回车动作，请使用可见的提交或搜索按钮",
     "no_window": "没有可用的应用窗口，请等页面加载完成",
     "overlay": "悬浮框挡住了目标，未执行点击",
+    "draft_present": "无法确认输入框为空，已保留原草稿。若要覆盖，请明确说“替换原草稿”",
     "draft_changed": "当前输入框与计划正文不一致，未提交",
 }
 REFUSED = {
@@ -100,12 +101,15 @@ class Phone:
         self.reader = None
         self.failed_edit = False
         self.frame = None
+        self.last_press = None
         self.new_frame = asyncio.Event()
         self.recent = deque(maxlen=4)
         self.size = None
         self.last = None
         self.pending = None
         self.editing = False
+        self.hidden_since = None
+        self.hidden_through = 0
         self.edit_epoch = 0
         self.resumed = asyncio.Event()
         self.resumed.set()
@@ -151,7 +155,23 @@ class Phone:
         self.last = monotonic()
         self.frame = Frame(seq, canvas, jpeg, self.last)
         self.recent.append(self.frame)
+        if self.hidden_since is not None:
+            log.event("screen.resumed", frame=seq, ms=log.elapsed(self.hidden_since))
+            self.hidden_since = None
+            if not self.editing:
+                self.resumed.set()
         self.new_frame.set()
+
+    def pause_screen(self, seq):
+        if type(seq) is not int or self.hidden_since is not None:
+            raise ValueError("message")
+        self.heartbeat(seq)
+        self.hidden_since = self.last
+        self.hidden_through = seq
+        self.edit_epoch += 1  # Invalidate outstanding plans, including editor and submit steps.
+        self.recent.clear()
+        self.resumed.clear()
+        log.event("screen.hidden", frame=seq)
 
     def heartbeat(self, seq):
         if not self.frame or seq != self.frame.seq:
@@ -168,15 +188,78 @@ class Phone:
         """Sample the next observation after a gesture, even if pixels are unchanged."""
         return await self.wait_for_change(after, timeout=0.5, monitor=False)
 
+    async def after_swipe(self, before, gesture, *, predict=None, eager=False):
+        """Wait for kinetic scrolling to settle. The gesture receipt only means finger-up."""
+        start = monotonic()
+        anchor = latest = await self.stable(before)
+        if os.getenv("ANYDIVE_SWIPE_PREFETCH") == "0":
+            predict = None
+        quiet_since = max(start, latest.when)
+        # The Android capture runs at most once per 130 ms. Allow for two
+        # capture intervals and transport jitter, even on a slow renderer.
+        quiet_window = .36
+        candidate = None
+        surface = latest
+        surface_since = quiet_since
+        attempts = 0
+        while True:
+            now = monotonic()
+            remaining = min(start + 3, quiet_since + quiet_window) - now
+            if remaining <= 0:
+                quiet = now - quiet_since >= quiet_window
+                log.event("swipe.settle", frame=latest.seq, quiet=quiet, ms=log.elapsed(start))
+                return latest, quiet
+            # Start reading the first changed frame after finger-up. If motion
+            # continues, allow one replacement after the next short quiet spell.
+            # Neither a prediction nor an early response shortens the gate.
+            if (predict and latest is not candidate and attempts < (2 if eager else 1)
+                    and (not candidate or swipe_changed(candidate, latest, gesture) or changed(candidate, latest))
+                    and quiet_since + quiet_window <= start + 3):
+                delay = (.045 if attempts == 0 else .14) if eager else quiet_window / 2
+                until_prediction = max(quiet_since, surface_since if eager else latest.when) + delay - now
+                if until_prediction > 0:
+                    remaining = min(remaining, until_prediction)
+                elif swipe_changed(before, latest, gesture) or changed(before, latest):
+                    predict(latest)
+                    candidate = latest
+                    attempts += 1
+            latest = await self.wait_for_change(latest, timeout=remaining, monitor=False)
+            if eager and latest is not surface and changed(surface, latest):
+                surface = latest
+                surface_since = latest.when
+            if swipe_changed(anchor, latest, gesture):
+                anchor = latest
+                quiet_since = latest.when
+
+    async def after_plan(self, before):
+        """Do not plan from an intermediate edit or a button-down highlight."""
+        pressed, self.last_press = self.last_press, None
+        if pressed is None:
+            return await self.stable(before)
+        # Slow launches can outlast the ordinary half-second gesture wait.
+        deadline = monotonic() + .85
+        after = await self.wait_for_change(pressed, timeout=.85)
+        if after.seq > pressed.seq and press_highlight(pressed, after):
+            # A slow renderer may deliver only the pressed background within
+            # the ordinary budget. Avoid spending a model call on that frame.
+            return await self.wait_for_change(after, timeout=.5)
+        # A very early frame often only shows a ripple. Keep the same total
+        # wait budget while giving the destination a chance to appear.
+        remaining = min(deadline, after.when + .18) - monotonic()
+        if remaining > 0 and after.seq > pressed.seq:
+            after = await self.wait_for_change(after, timeout=remaining)
+        return after
+
     async def wait_for_change(self, after, timeout=None, *, monitor=True):
         """Wait on incoming frames, without polling the model on a static screen."""
         deadline = None if timeout is None else monotonic() + timeout
         while self.online and self.frame:
-            if self.editing:
+            if not self.resumed.is_set():
                 await self.resumed.wait()
                 continue
             f = self.frame
-            if after is None or (f.seq > after.seq and (not monitor or changed(after, f))):
+            if after is None or invalidated(self, after) or (
+                    f.seq > after.seq and (not monitor or changed(after, f))):
                 return f
             remaining = None if deadline is None else deadline - monotonic()
             if remaining is not None and remaining <= 0:
@@ -217,23 +300,43 @@ class Phone:
             self.pending.cancel()
 
     async def act(self, cmd, value, scene, guard, *, target=None, written=None, expected=None):
+        if invalidated(self, scene):
+            return False
         if target is None:
-            return await self._dispatch(cmd, value, guard)
-        if not self.action_plan:
+            return await self._dispatch(cmd, value, guard, expected=expected)
+        if not self.action_plan and not self.reader:
             raise ValueError("手机未启用动作计划")
         # Only the first, non-submitting navigation step can carry a point.
         # Never pass its coordinates to a future target or repeat a sent tap.
         hint = value if cmd in ("tap", "hold") else None
         if hint is not None:
             guard()
-            if (self.visual_only and scene.seq == self.frame.seq
+            # An icon without text is not a unique name. OCR may return
+            # just one of several identical buttons, on a different row.
+            glyph = (cmd == "tap" and set(target) == {"label"} and not written and not expected
+                     and vision.icon_label(target["label"]))
+            if glyph and scene.seq != self.frame.seq:
+                raise UnsupportedAction("图标所在画面已变化", code="target_ambiguous")
+            if (self.visual_only and cmd == "tap" and scene.seq != self.frame.seq
+                    and not written and not expected and set(target) == {"label"}
+                    and not glyph and unchanged_row(scene, self.frame, hint)):
+                log.event("plan.located", source="unchanged_row", frame=self.frame.seq, ms=0)
+                return await self._dispatch(cmd, hint, guard)
+            if ((self.visual_only or glyph) and scene.seq == self.frame.seq
                     and not target.get("scope") and not target.get("relation")):
                 log.event("plan.located", source="point", frame=scene.seq, ms=0)
                 return await self._dispatch(cmd, hint, guard)
             value = None
-        if not self.visual_only:
+        if self.action_plan and not self.visual_only:
             try:
-                return await self._dispatch(cmd, value, guard, target=target)
+                native = target
+                # A point can only accompany first-step navigation. Keep names
+                # exact for edits, submissions and subsequent planned actions.
+                if (cmd == "tap" and hint is not None and scene.seq == self.frame.seq
+                        and set(target) == {"label"} and " " in target["label"]
+                        and not expected and not written):
+                    native = {**target, "layout_spacing": True}
+                return await self._dispatch(cmd, value, guard, target=native)
             except UnsupportedAction as exc:
                 # Only an explicit pre-dispatch lookup miss permits a fallback.
                 if not self.reader or not (exc.code in ("target_missing", "scope_changed", "no_window")
@@ -248,13 +351,18 @@ class Phone:
             if point is None:
                 raise UnsupportedAction("缺少定位目标", code="target_missing")
             value = point
-        return await self._dispatch(cmd, value, guard, expected=expected if self.visual_only else None)
+        require_empty = (cmd in ("type", "replace") and self.visual_only
+                         and target.get("require_empty"))
+        if require_empty and not getattr(self, "empty_draft_guard", False):
+            raise safety.Takeover("当前客户端无法核对原草稿，请更新 APK 或手动输入")
+        return await self._dispatch(cmd, value, guard, expected=expected if self.visual_only else None,
+                                    require_empty=bool(require_empty))
 
-    async def _dispatch(self, cmd, value, guard, *, target=None, expected=None):
+    async def _dispatch(self, cmd, value, guard, *, target=None, expected=None, require_empty=False):
         guard()
         if not self.control:
             raise RuntimeError("当前为只读模式，操作手机需要重新授权")
-        if self.editing or not self.online or self.frame is None:
+        if self.editing or self.hidden_since is not None or not self.online or self.frame is None:
             return False
         if self.pending:
             raise RuntimeError("请等待上一个动作完成")
@@ -269,9 +377,12 @@ class Phone:
         self.uncertain_action = self.serial
         self.pending = asyncio.get_running_loop().create_future()
         started = monotonic()
+        self.last_press = self.frame if cmd in ("tap", "hold") else None
         seq = self.frame.seq
         try:
             extra = {} if target is None else {"target": target}
+            if require_empty:
+                extra["require_empty"] = True
             if expected is not None:
                 extra["expected"] = expected
             await self.send("execute", id=self.serial, frame=seq, cmd=cmd, value=value, **extra)
@@ -306,7 +417,7 @@ class Phone:
         if result == "stale":
             return False
         if result == "protected" and (target is not None or self.visual_only):
-            raise messaging.Takeover(REFUSED["protected"])
+            raise safety.Takeover(REFUSED["protected"])
         if result in UNAVAILABLE or disabled_editor:
             if self.visual_only and result == "no_focus":
                 reason = "系统未提供可用的输入连接，请先聚焦普通输入框"
@@ -317,12 +428,18 @@ class Phone:
 
 
 async def session(ws, model):
+    closing = False
+
     async def emit(kind, **values):
+        # Sharing can end while a monitor is waiting.
+        if closing:
+            return
         if kind in ("result", "status", "notice", "disconnected"):
             log.text("phone.reply", values.get("text"), kind=kind, state=values.get("state"))
         await ws.send_json(dict(kind=kind, **values))
 
-    await emit("hello", version=1, continuous=True, parallel=True, visual_targets=vision.available())
+    await emit("hello", version=1, continuous=True, parallel=True, visual_targets=vision.available(),
+               screen_pause=True)
     start = await ws.receive_json(timeout=15)
     if not isinstance(start, dict) or start.get("kind") != "start":
         raise ValueError("start")
@@ -345,6 +462,8 @@ async def session(ws, model):
     ):
         raise ValueError("自动操作需要极速版客户端和 Mac 画面识别组件")
     phone.fast_demo = phone.visual_only = phone.unified = phone.action_plan = phone.control
+    phone.empty_draft_guard = phone.control and start.get("empty_draft_guard") is True
+    phone.contact_review = phone.control and start.get("contact_review") is True
     if phone.control:
         phone.reader = vision.Reader()
     if isinstance(model, OpenAI):
@@ -428,9 +547,15 @@ async def session(ws, model):
                 if not isinstance(event, dict):
                     raise ValueError("event")
                 if event.get("kind") == "stop":
+                    source = "user" if event.get("source") == "user" else "client"
+                    if event.get("source") == "screen_timeout" and phone.hidden_since is not None:
+                        source = "screen_timeout"
+                    log.event("session.stop", source=source)
                     break
                 if event.get("kind") == "ack":
                     phone.acknowledge(event)
+                elif started and event.get("kind") == "screen_hidden":
+                    phone.pause_screen(event.get("frame"))
                 elif event.get("kind") == "still":
                     phone.heartbeat(event.get("frame"))
                 elif started and parallel and event.get("kind") == "editing":
@@ -440,7 +565,7 @@ async def session(ws, model):
                     phone.editing = event["active"]
                     if phone.editing:
                         phone.resumed.clear()
-                    else:
+                    elif phone.hidden_since is None:
                         phone.resumed.set()
                 elif started and continuous and event.get("kind") == "text":
                     value = event.get("text")
@@ -479,6 +604,9 @@ async def session(ws, model):
                     ms=log.elapsed(connected),
                 )
     finally:
+        closing = True
+        if phone.hidden_since is not None:
+            log.event("screen.ended_hidden", frame=phone.hidden_through, ms=log.elapsed(phone.hidden_since))
         phone.disconnect()
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)

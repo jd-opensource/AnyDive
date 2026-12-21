@@ -8,7 +8,7 @@ bt="$sdk/build-tools/${ANDROID_BUILD_TOOLS:-35.0.0}"
 platform="$sdk/platforms/${ANDROID_PLATFORM:-android-35}/android.jar"
 src=main
 min_sdk=33
-version=0.1.15
+version=0.1.16
 out="$PWD/.build"
 case "${1:-}" in
     --release)
@@ -17,7 +17,7 @@ case "${1:-}" in
         out="$out/release"
         apk="AnyDive-$version-android.apk"
         ;;
-    "") apk="AnyDive-Phone.apk" ;;
+    "") version="$version-dev"; apk="AnyDive-Phone.apk" ;;
     *) echo "Usage: $0 [--release]" >&2; exit 2 ;;
 esac
 deps="${XDG_CACHE_HOME:-$HOME/.cache}/anydive-build"
@@ -42,15 +42,17 @@ fetch_library org/jetbrains/kotlin/kotlin-stdlib/1.9.10/kotlin-stdlib-1.9.10.jar
 fetch_library org/jetbrains/annotations/13.0/annotations-13.0.jar ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
 "$bt/aapt2" compile --dir "$res" -o "$work/res.zip"
 "$bt/aapt2" link -I "$platform" --min-sdk-version "$min_sdk" --target-sdk-version 35 \
-    --version-code 16 --version-name "$version" --manifest "$src/AndroidManifest.xml" \
+    --version-code 17 --version-name "$version" --manifest "$src/AndroidManifest.xml" \
     --java "$work/gen" -o "$work/base.apk" "$work/res.zip"
 sources=()
 while IFS= read -r source; do
     sources+=("$source")
 done < <(find "$src/java" "$work/gen" -name '*.java')
 javac -encoding UTF-8 --release 8 -cp "$platform:$(IFS=:;echo "${libs[*]}")" -d "$work/classes" "${sources[@]}"
-javac -encoding UTF-8 --release 11 -classpath "$platform:$work/classes" -d "$work" test/java/app/anydive/phone/EditorGuardTest.java
-java -cp "$work/classes:$work" app.anydive.phone.EditorGuardTest
+javac -encoding UTF-8 --release 11 -classpath "$platform:$work/classes" -d "$work" test/java/app/anydive/phone/*Test.java
+for test in test/java/app/anydive/phone/*Test.java; do
+    java -ea -cp "$work/classes:$work" "app.anydive.phone.$(basename "$test" .java)"
+done
 jar cf "$work/app.jar" -C "$work/classes" .
 "$bt/d8" --min-api "$min_sdk" --lib "$platform" --output "$work" "$work/app.jar" "${libs[@]}"
 (cd "$work"; zip -q -0 base.apk classes*.dex)

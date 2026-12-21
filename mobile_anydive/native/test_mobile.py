@@ -9,7 +9,7 @@ from aiohttp.test_utils import make_mocked_request
 
 from ..android import Android, Frame, changed
 from .controller import Controller, parse
-from .model import complete
+from .model import QuotaExhausted, complete
 from .live import Live, session_update
 from ..__main__ import allowed
 
@@ -147,6 +147,18 @@ class TestMobile(unittest.IsolatedAsyncioTestCase):
         for end in ("response.failed", "response.incomplete", None):
             with self.assertRaises(RuntimeError):
                 await complete(events(end))
+
+    async def test_quota_error_never_exposes_provider_message_or_uses_partial_action(self):
+        async def events(failure):
+            yield dict(type="response.output_text.delta", delta="tap 41 42")
+            yield failure
+        details = dict(code="credit_balance_exhausted", message="private provider detail")
+        for failure in (dict(type="error", **details),
+                        dict(type="response.failed", response={"error": details}),
+                        dict(type="error", error={"type": "insufficient_quota"})):
+            with self.assertRaises(QuotaExhausted) as result:
+                await complete(events(failure))
+            self.assertNotIn("private", str(result.exception))
 
     async def test_sse_separate_parts_cannot_form_an_action(self):
         async def events():

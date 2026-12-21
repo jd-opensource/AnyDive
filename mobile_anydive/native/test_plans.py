@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
 
-from . import messaging, plans
+from . import safety, plans
 from .controller import Controller
 from .phone import Phone
 from .test_phone import frame, submission
@@ -21,7 +21,7 @@ class PlanProtocol(unittest.TestCase):
         self.assertGreaterEqual(len(examples), 3)
         for line in examples:
             steps = plans.parse(line)
-            messaging.authorize_plan(steps, False)
+            safety.authorize_plan(steps, "automatic")
             self.assertGreaterEqual(len(steps), 2)
         self.assertNotIn("WeChat", plans.INSTRUCTIONS)
 
@@ -38,13 +38,21 @@ class PlanProtocol(unittest.TestCase):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 plans.parse(line)
 
+    def test_only_single_scoped_submissions_may_name_existing_content(self):
+        tap = dict(action="tap", label="提交", submit=True, scope="笔记", expected="123")
+        for bad in (plan(dict(tap, scope="")), plan(dict(tap, submit=False)),
+                    plan(dict(tap, expected=True)), plan(dict(tap, expected=" ")),
+                    plan(dict(action="type", text="123"), tap), plan(dict(tap, point=[1, 2]))):
+            with self.subTest(line=bad), self.assertRaises(ValueError):
+                plans.decode(bad, (100, 100))
+
     def test_no_implicit_authority(self):
-        with self.assertRaises(ValueError):
-            messaging.authorize_plan(plans.parse(submission()), False)
-        with self.assertRaises(ValueError):
-            messaging.authorize_plan(plans.parse(plan(dict(action="tap", label="发送"))), True)
-        with self.assertRaises(messaging.Takeover):
-            messaging.authorize_plan(plans.parse(submission("验证码 1234")), True)
+        with self.assertRaises(safety.Blocked):
+            safety.authorize_plan(plans.parse(submission()), "observe")
+        with self.assertRaises(safety.Blocked):
+            safety.authorize_plan(plans.parse(plan(dict(action="tap", label="发送"))), "automatic")
+        with self.assertRaises(safety.Takeover):
+            safety.authorize_plan(plans.parse(submission("验证码 1234")), "automatic")
 
 
 class PlanExecution(unittest.IsolatedAsyncioTestCase):
@@ -80,6 +88,26 @@ class PlanExecution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ctl.actions, 2)
         self.assertEqual(self.model.decide.await_count, 2)
         self.assertEqual(self.model.decide.await_args.args[1]["recent_actions"], ["type 蓝莓", "tap 搜索"])
+
+    async def test_review_applies_to_non_chat_submissions(self):
+        self.phone.reader = SimpleNamespace(contains_value=AsyncMock(return_value=True))
+        edit = dict(action="type", text="测试")
+        save = dict(action="tap", label="保存", scope="笔记", submit=True)
+        sent = await self.goal("更新笔记，保存前先让我确认", plan(edit, save))
+        self.assertEqual([msg["cmd"] for msg in sent], ["type"])
+        self.assertEqual(self.ctl.outcome, "ask")
+        await self.ctl.start("确认提交")
+        await self.ctl.job
+        self.assertEqual(self.wire.await_count, 2)
+        self.assertEqual(self.wire.await_args.kwargs["target"]["label"], "保存")
+        self.assertEqual(self.ctl.outcome, "pressed")
+
+    async def test_draft_can_be_written_without_a_pending_submit(self):
+        sent = await self.goal("只写草稿，不要提交", plan(dict(action="type", text="你好")),
+                               "done 已写入草稿")
+        self.assertEqual([msg["cmd"] for msg in sent], ["type"])
+        self.assertIsNone(self.ctl.pending_submission)
+        self.assertEqual(self.ctl.outcome, "done")
 
     async def test_navigation_across_pages_and_long_press(self):
         steps = plan(dict(action="tap", label="文件"),

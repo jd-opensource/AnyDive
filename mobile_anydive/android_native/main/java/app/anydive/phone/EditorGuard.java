@@ -39,4 +39,8 @@ final class EditorGuard {
         return length > 0 && offset <= 0 && Math.min(start, end) == 0
                 && Math.max(start, end) == length;
     }
+
+    static boolean emptyDraft(CharSequence text, int offset) {
+        return text != null && text.length() == 0 && offset == 0;
+    }
 }

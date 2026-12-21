@@ -11,7 +11,7 @@ from collections import deque
 
 import aiohttp
 
-from .android import changed
+from .android import changed, invalidated
 from .model import image_part
 from .models import Models
 
@@ -109,8 +109,9 @@ class RealtimeSession(ABC):
         while True:
             frame = device.frame
             # Compare with the last upload so small changes can accumulate.
-            if device.online and frame and (
+            if device.online and frame and not invalidated(device, frame) and (
                 last_sent is None
+                or invalidated(device, last_sent)
                 or (last_sent.seq != frame.seq and changed(last_sent, frame))
             ):
                 item_id = f"screen_{frame.seq}"
@@ -154,14 +155,18 @@ class RealtimeSession(ABC):
                 await self.handle(message.json())
         raise ConnectionError("Realtime closed")
 
-    async def stream(self, ws):
-        """End all three tasks together if a reader or writer disconnects."""
+    async def stream(self, ws, *, until=None):
+        """Close all media tasks on disconnect or an optional client stop event."""
         tasks = [
             asyncio.create_task(fn(ws))
             for fn in (self.screens, self.microphone, self.receive)
         ]
+        if until is not None:
+            tasks.append(asyncio.create_task(until.wait()))
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if until is not None and until.is_set():
+                return
             for task in done:
                 task.result()
         finally:

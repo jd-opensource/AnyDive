@@ -23,6 +23,7 @@ import java.nio.ByteBuffer;
 /** Capture the latest pixels only. No audio or screen data is written to disk. */
 final class Capture {
     private final SessionService session;
+    final ScreenVisibility visibility = new ScreenVisibility();
     private final HandlerThread thread = new HandlerThread("AnyDive capture");
     private final int w, h;
     private ImageReader reader;
@@ -77,7 +78,8 @@ final class Capture {
         scheduled = false;
         if (closed) return;
         try (Image img = r.acquireLatestImage()) {
-            if (img != null && !session.hidden) publish(unpack(img));
+            if (img != null && !session.hidden)
+                publish(unpack(img));
         } catch (Exception e) {
             if (!closed) session.abort("读取屏幕失败 · " + e.getClass().getSimpleName());
         }
@@ -121,11 +123,15 @@ final class Capture {
             }
         }
         if (visible < 80) {
-            if (seq != 0) session.abort("屏幕不可见，已停止共享");
+            // A transition may deliver just one black buffer and then no more callbacks.
+            // Never forward that buffer. Restart change detection on the next visible one.
+            if (visibility.pause(seq, lastRead)) {
+                previous = null;
+                session.screenHidden(seq);
+            }
             return;
         }
         if (previous != null && diff < 80) return;
-        previous = pixels;
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream packet = new DataOutputStream(bytes);
         packet.writeByte('F');
@@ -133,13 +139,16 @@ final class Capture {
         if (!bmp.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) throw new IllegalStateException();
         synchronized (this) {
             if (closed || session.hidden) return;
+            if (visibility.expired(SystemClock.elapsedRealtime())) return;
+            previous = pixels;
             seq++;
             session.send(ByteString.of(bytes.toByteArray()));
+            visibility.published(seq);
         }
     }
 
     synchronized void heartbeat() {
-        if (!closed && seq > 0) session.sendJson("still", "frame", seq);
+        if (!closed && seq > 0 && !visibility.paused()) session.sendJson("still", "frame", seq);
     }
 
     private boolean recording;
@@ -168,7 +177,7 @@ final class Capture {
             while (!closed && session.voice) {
                 int n = mic.read(packet, 1, 1920, AudioRecord.READ_BLOCKING);
                 if (n <= 0 || n % 2 != 0) throw new IllegalStateException();
-                if (!closed && session.voice && session.ready)
+                if (!closed && session.voice && session.ready && !visibility.paused())
                     session.send(ByteString.of(packet, 0, n + 1));
             }
         } catch (RuntimeException failed) {

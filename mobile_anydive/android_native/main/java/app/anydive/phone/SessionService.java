@@ -56,6 +56,7 @@ public final class SessionService extends Service {
     private CommandBar bar;
     private long requestNumber;
     private boolean parallel;
+    private volatile boolean screenPause;
     private int watchCount, replyCount, previewCount;
 
     String watchLabel() {
@@ -105,8 +106,12 @@ public final class SessionService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || "stop".equals(intent.getAction())) {
+        if (intent == null) {
             end("已停止共享");
+            return START_NOT_STICKY;
+        }
+        if ("stop".equals(intent.getAction())) {
+            stopSharing();
             return START_NOT_STICKY;
         }
         if (running != null) return START_NOT_STICKY;
@@ -272,6 +277,7 @@ public final class SessionService extends Service {
                     return;
                 }
                 parallel = continuous && duplex && msg.optBoolean("parallel");
+                screenPause = msg.optBoolean("screen_pause");
                 report("准备录屏");
                 capture = new Capture(this);
                 capture.prepare(projection, getResources().getDisplayMetrics().densityDpi);
@@ -280,6 +286,10 @@ public final class SessionService extends Service {
                         "app_version",
                         getPackageManager().getPackageInfo(getPackageName(), 0).versionName,
                         "visual_only",
+                        true,
+                        "empty_draft_guard",
+                        true,
+                        "contact_review",
                         true,
                         "planner_version",
                         2,
@@ -321,11 +331,15 @@ public final class SessionService extends Service {
                         || id != lastId + 1
                         || !usable()) throw new IllegalStateException();
                 lastId = id;
+                if (!allowsFrame(msg.optLong("frame", 0))) {
+                    sendJson("ack", "id", id, "result", "stale");
+                    return;
+                }
                 if (editing || onConsole) {
                     sendJson("ack", "id", id, "result", parallel && editing ? "stale" : "editing");
                     break;
                 }
-                // Capture continues during inference. Only action IDs order execution.
+                // Newer frames are allowed during inference unless sharing was interrupted.
                 executing = true;
                 GestureService executor = gestures;
                 executor.execute(
@@ -344,10 +358,17 @@ public final class SessionService extends Service {
                 if (bar != null) bar.refresh();
                 info = watchCount == 0 ? "监控已结束" : watchLabel();
                 break;
+            case "caption":
+                if (bar != null && !onConsole)
+                    bar.message(VoiceFeedback.message("caption", "", info));
+                return;
             case "partial":
+                if (info.isEmpty()) return;
                 long now = SystemClock.elapsedRealtime();
                 if (now - captionAt < 300) return;
                 captionAt = now;
+                if (bar != null && !onConsole)
+                    bar.message(VoiceFeedback.message("partial", "", info));
                 break;
             case "user":
                 result = null;
@@ -381,9 +402,15 @@ public final class SessionService extends Service {
                     }
                     working(false);
                     display(info);
-                } else if ("listen".equals(state)) working(false);
+                } else if ("listen".equals(state)) {
+                    working(false);
+                    String feedback = VoiceFeedback.message("status", state, info);
+                    if (!feedback.isEmpty()) display(feedback);
+                }
                 break;
             case "notice":
+                String notice = VoiceFeedback.message("notice", "", info);
+                if (!notice.isEmpty()) display(notice);
                 break;
             default:
                 return;
@@ -492,8 +519,8 @@ public final class SessionService extends Service {
     }
 
     private void display(String message) {
-        if (bar != null && !onConsole) bar.message(message);
-        else Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        if (bar != null && !onConsole && bar.message(message)) return;
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private void working(boolean value) {
@@ -604,19 +631,42 @@ public final class SessionService extends Service {
         if (socket.queueSize() > 750000 || !socket.send(packet)) abort("网络过慢，停止共享");
     }
 
+    boolean allowsFrame(long frame) {
+        return !closed && capture != null && frame <= capture.seq && capture.visibility.allows(frame);
+    }
+
+    void screenHidden(long frame) {
+        if (closed) return;
+        // Older peers cannot invalidate an in-flight plan. Retain fail-closed behavior.
+        if (!screenPause) {
+            abort("屏幕不可见，已停止共享");
+            return;
+        }
+        sendJson("screen_hidden", "frame", frame);
+        main.postDelayed(() -> {
+            if (!closed && capture != null && capture.visibility.expired(SystemClock.elapsedRealtime()))
+                end("屏幕持续不可见，已停止共享", "screen_timeout");
+        }, ScreenVisibility.GRACE_MS);
+    }
+
     void abort(String reason) {
         main.post(() -> end(reason));
     }
 
     // Closing even an idle TLS socket can write to the network. Use this session's
     // own dispatcher so a rejected handshake cannot crash the UI during teardown.
-    private static void closeTransport(OkHttpClient client, WebSocket socket) {
+    private static void closeTransport(OkHttpClient client, WebSocket socket, String stopSource) {
         if (client == null) return;
         ExecutorService worker = client.dispatcher().executorService();
         worker.execute(
                 () -> {
                     try {
-                        if (socket != null) socket.cancel();
+                        // Report only fixed stop codes, never the local status text.
+                        // Never wait to drain a backlog of screen or microphone data.
+                        if (socket != null && !(stopSource != null && socket.queueSize() == 0
+                                && socket.send("{\"kind\":\"stop\",\"source\":\"" + stopSource + "\"}")
+                                && socket.close(1000, "user".equals(stopSource) ? "user_stop" : stopSource)))
+                            socket.cancel();
                         client.connectionPool().evictAll();
                     } finally {
                         worker.shutdown();
@@ -624,14 +674,23 @@ public final class SessionService extends Service {
                 });
     }
 
+    void stopSharing() {
+        end("已停止共享和收音", "user");
+    }
+
     void end(String reason) {
+        end(reason, null);
+    }
+
+    private void end(String reason, String stopSource) {
         if (closed) return;
         closed = true;
         pairing = null;
         last = (result != null && !reason.equals(result)) ? result + " · " + reason : reason;
+        String graceful = ready ? stopSource : null;
         ready = false;
         main.removeCallbacksAndMessages(null);
-        closeTransport(client, socket);
+        closeTransport(client, socket, graceful);
         if (bar != null) {
             bar.close();
             bar = null;
