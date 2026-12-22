@@ -136,6 +136,20 @@ class ControlHistory {
       tokens: Number(raw.tokens) || 0,
       estimated: !!raw.estimated,
     };
+    if (raw.diagnostics) {
+      // Development only. Retain the bounded text checkpoint and geometry,
+      // never images, provider payloads or unmasked type/paste commands.
+      const snapshot = JSON.stringify(raw.diagnostics, (field, value) =>
+        typeof value !== "string"
+          ? value
+          : field === "commands" || field === "error"
+            ? commands(value, key)
+            : clean(value, key),
+      );
+      if (Buffer.byteLength(snapshot) <= 65536)
+        e.diagnostics = JSON.parse(snapshot);
+      else e.diagnostics = { truncated: true };
+    }
     // Replace in-flight entries only within the same task and frame.
     const last = row.events.at(-1);
     if (last?.state === "running" && last.frame === e.frame) row.events.pop();
@@ -144,6 +158,22 @@ class ControlHistory {
       row.events.shift();
       row.truncated = true;
     }
+    this.changed();
+  }
+  pointer(effect, dip, target, actual) {
+    if (!this.enabled || !["move", "click", "scroll"].includes(effect)) return;
+    const event = this.current?.events.findLast((e) => e.state === "request");
+    if (!event?.diagnostics) return;
+    const points = (event.diagnostics.pointer ??= []);
+    const pair = (p) => [p.x, p.y];
+    points.push({
+      ms: Date.now() - event.time,
+      effect,
+      dip: pair(dip),
+      physical: pair(target),
+      actual: pair(actual),
+    });
+    if (points.length > 96) points.shift();
     this.changed();
   }
   finish(state, result = "", row = this.current, key = "") {

@@ -331,6 +331,197 @@ function chatFixture(...outputs) {
   );
   return { ...f, trace, requests: messages };
 }
+test("Windows DeepSeek and Kimi use current centers and inspect focus before more input", async () => {
+  for (const model of [
+    "deepseek/deepseek-v4.1-flash-1214",
+    "moonshotai/kimi-k3.1-pro",
+  ]) {
+    const f = chatFixture(
+      'click 820,230\npaste "private"\npress enter',
+      'done "checked"',
+    );
+    f.pilot.c.model = model;
+    let n = 0;
+    Object.assign(f.pilot.env, {
+      platform: "win32",
+      controlHints: async () => (++n === 1 ? [["Button", 820, 230]] : []),
+    });
+    await f.pilot.ask("Select the button");
+    assert.deepEqual(f.errors, []);
+    assert.equal(f.requests.length, 2);
+    const view = (i) => JSON.parse(f.requests[i].at(-1).content[0].text);
+    assert.deepEqual(view(0).controlCenters, [["Button", 820, 230]]);
+    assert(!view(1).controlCenters);
+    assert.equal(f.requests[1].at(-1).content[1].image_url.url, "frame-2");
+    assert.deepEqual(
+      f.ctx.events.filter(([name]) => name !== "move"),
+      [["click", 820, 230, "left", 1]],
+    );
+    assert.doesNotMatch(f.requests[1][1].content, /private/);
+    assert.match(f.requests[1][1].content, /Stopped after the click/);
+  }
+});
+test("Windows assisted clicks with a stale foreground are withheld", async () => {
+  const f = chatFixture("click 20,20", 'done "changed"');
+  f.pilot.c.model = "deepseek-flash";
+  let handle = 1;
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    foreground: () => handle,
+    controlHints: async () => {
+      handle = 2;
+      return [["Button", 20, 20]];
+    },
+  });
+  await f.pilot.ask("Select");
+  assert.deepEqual(f.errors, []);
+  assert(!f.ctx.events.some(([name]) => name === "click"));
+  assert.equal(f.requests.length, 2);
+  assert.match(f.requests[1][1].content, /Foreground window changed/);
+});
+test("Assisted click checks window bounds again after inference", async () => {
+  const f = chatFixture("click 20,20", 'done "moved"');
+  f.pilot.c.model = "deepseek-flash";
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    foreground: () => 1,
+    windowState: () => f.requests.length,
+    controlHints: async () => [["Button", 20, 20]],
+  });
+  await f.pilot.ask("click");
+  assert.deepEqual(f.errors, []);
+  assert(!f.ctx.events.some(([op]) => op === "click"));
+  assert.match(f.requests[1][1].content, /Foreground window changed/);
+});
+test("Windows transient gateway failures retry once then pause and resume with receipts", async () => {
+  const failure = () => new Response("", { status: 503 });
+  const f = chatFixture("press tab", failure(), failure(), 'done "ok"');
+  const paused = [];
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    recover: (message) => paused.push(message),
+  });
+  await f.pilot.ask("Check focus");
+  assert.equal(f.requests.length, 3);
+  assert.equal(paused.length, 1);
+  assert.match(paused[0], /503/);
+  assert(f.pilot.pending);
+  await f.pilot.ask("continue");
+  assert.deepEqual(f.messages, ["ok"]);
+  assert.deepEqual(f.ctx.events, [["key", "tab"]]);
+  for (let i = 1; i < 4; i++) {
+    const state = JSON.parse(f.requests[i][1].content);
+    assert.equal(state.request, "Check focus");
+    assert.equal(state.history.at(-1).completed, 1);
+    assert.equal(
+      f.requests[i].at(-1).content[1].image_url.url,
+      "frame-" + (i + 1),
+    );
+  }
+});
+test("Windows authentication errors pause without retry; cancel removes the checkpoint", async () => {
+  const f = chatFixture(new Response("", { status: 401 }));
+  const paused = [];
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    recover: (m) => paused.push(m),
+  });
+  await f.pilot.ask("test");
+  assert.equal(f.requests.length, 1);
+  assert.match(paused[0], /401/);
+  assert.equal(f.pilot.suspendedTask().goal, "test");
+  await f.pilot.ask("cancel");
+  assert.equal(f.pilot.suspendedTask(), undefined);
+});
+test("Windows compact progress survives long runs without retaining old typed text", async () => {
+  const f = chatFixture(
+    'type "sensitive"',
+    ...Array(13).fill("inspect"),
+    'done "ok"',
+  );
+  f.pilot.env.platform = "win32";
+  await f.pilot.ask("check");
+  const state = JSON.parse(f.requests.at(-1)[1].content);
+  assert.deepEqual(state.earlierActions, [{ frame: 1, actions: ["type"] }]);
+  assert(!JSON.stringify(state).includes("sensitive"));
+  assert.equal(state.history.length, 12);
+});
+test("Windows 80 navigation batches, two choices, connection loss and a settings round trip", async () => {
+  const ask = (question) =>
+    Response.json({ choices: [{ message: { content: question } }] });
+  const f = chatFixture(
+    ask("Which folder should I use?"),
+    'type "private draft"\npress enter',
+    ...Array(40).fill("scroll -120"),
+    ask("Which format should I use?"),
+    ...Array(40).fill("scroll -120"),
+    new Response("", { status: 401 }),
+    "press tab",
+    'done "checked"',
+    'done "next"',
+  );
+  const answers = ["April", "PDF"];
+  f.pilot.c.askUser = async () => answers.shift();
+  const paused = [];
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    recover: (m) => paused.push(m),
+  });
+  f.pilot.settings.tokens = 5000000;
+  await f.pilot.ask("Prepare an export without sending it");
+  assert.match(paused[0] ?? "", /401/);
+  const task = f.pilot.suspendedTask();
+  f.pilot.close();
+  f.pilot.restoreTask(task);
+  await f.pilot.ask("Leave the filename unchanged");
+  assert.deepEqual(f.errors, []);
+  const state = JSON.parse(f.requests.at(-1)[1].content);
+  assert.equal(state.history.length, 12);
+  assert(
+    state.history.every(
+      (r) => r.commands === "scroll -120" || r.commands === "press tab",
+    ),
+  );
+  assert.deepEqual(state.earlierActions, [
+    { frame: 2, actions: ["type", "press enter"] },
+  ]);
+  assert.equal(state.earlierChoices[0].userAnswer, "April");
+  assert.equal(state.clarification.userAnswer, "PDF");
+  assert.match(state.request, /without sending it[\s\S]*filename unchanged/);
+  assert.doesNotMatch(JSON.stringify(state), /private draft/);
+  assert.equal(
+    f.ctx.events.filter(([op, key]) => op === "key" && key === "enter").length,
+    1,
+  );
+  assert.equal(state.completedSteps, 83);
+  await f.pilot.ask("another task");
+  const next = JSON.parse(f.requests.at(-1)[1].content);
+  assert.deepEqual(next.history, []);
+  assert.equal(next.earlierActions, undefined);
+  assert.equal(next.earlierChoices, undefined);
+  assert.equal(next.conversation.previousTurns[0].request, state.request);
+});
+test("Windows compact history never marks a partial input or predicted tail as complete", () => {
+  const { recordInputs, taskContext } = require("../app/pilot/task-memory");
+  const memory = { edits: [], interactions: [], choices: [] };
+  recordInputs(memory, parse('type "private"\npress enter'), {
+    frame: 1,
+    completed: 0,
+    partialCharacters: 3,
+    interrupted: true,
+  });
+  for (let i = 2; i <= 101; i++)
+    recordInputs(memory, parse("press enter"), { frame: i, completed: 1 });
+  const { earlierActions } = taskContext(memory, []);
+  assert.equal(earlierActions.length, 12);
+  assert.deepEqual(earlierActions[0], {
+    frame: 1,
+    actions: [],
+    partialCharacters: 3,
+    interrupted: true,
+  });
+  assert.equal(earlierActions.at(-1).frame, 101);
+});
 test("Pilot chat sends the upstream gateway instructions and scroll tool across fresh frames", async () => {
   const f = chatFixture("scroll -480\nobserve 1", 'done "finished"');
   f.pilot.env.platform = "win32";
@@ -1758,6 +1949,10 @@ function deepSeekFixture() {
 }
 test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes after a new frame", async () => {
   const f = deepSeekFixture();
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    controlHints: async () => [["Button", 401, 312]],
+  });
   const run = f.pilot.ask("start");
   const push = await f.push;
   push('{"commands":"clear\\', true);
@@ -1773,6 +1968,10 @@ test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes afte
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[0].stream, true);
   assert.equal(f.sent[0].tools[0].function.name, "desktop");
+  assert.deepEqual(
+    JSON.parse(f.sent[0].messages.at(-1).content[0].text).controlCenters,
+    [["Button", 401, 312]],
+  );
   assert.equal(f.sent[0].model, "deepseek-flash");
   assert.deepEqual(f.sent[0].thinking, { type: "disabled" });
   assert.equal(f.sent[0].messages.at(-1).content.at(-1).type, "image_url");

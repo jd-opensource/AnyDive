@@ -211,6 +211,15 @@ async function showControlHistory(operation) {
           ]),
           e.state,
         );
+        if (e.diagnostics) {
+          const details = add(part, "details");
+          add(
+            details,
+            "summary",
+            word("Beta · 上下文和坐标", "Beta · Context and coordinates"),
+          );
+          add(details, "pre", JSON.stringify(e.diagnostics, null, 2));
+        }
         if (e.commands) add(part, "pre", e.commands);
         if (e.partial)
           add(

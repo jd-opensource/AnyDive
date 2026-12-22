@@ -1,4 +1,6 @@
 const windowsBar = (() => {
+  let resumable = false;
+  const canResume = () => resumable && !busy && !waiting && !input.value.trim();
   let expanded = sessionStorage.getItem("expanded") !== "false";
   const layout = () => {
     const active = busy && !waiting;
@@ -8,7 +10,12 @@ const windowsBar = (() => {
     $("expand").hidden = busy || waiting;
     $("expand").setAttribute("aria-expanded", String(compose));
     $("runTask").hidden = $("targetRow").hidden = active || !compose;
-    $("runTask").disabled = !input.value.trim();
+    $("runTask").disabled = !input.value.trim() && !canResume();
+    $("runTask").textContent = canResume()
+      ? uiLanguage.startsWith("zh")
+        ? "继续"
+        : "Resume"
+      : tr("Run");
     $("scope").disabled = voice || busy || waiting;
     if (!expanded || busy || voice) closeList();
     resizeBar();
@@ -107,7 +114,13 @@ const windowsBar = (() => {
       true,
     );
     $("expand").onclick = toggle;
-    $("runTask").onclick = () => $("command").requestSubmit();
+    $("runTask").onclick = () => {
+      if (canResume()) {
+        resumable = false;
+        layout();
+        anydive.send("command", "continue");
+      } else $("command").requestSubmit();
+    };
     {
       const container = $("clarifyOptions");
       container.addEventListener("keydown", (e) => {
@@ -176,5 +189,9 @@ const windowsBar = (() => {
     $("verb").textContent = tr("Control");
     $("progress").textContent = text || tr("Working");
   }
-  return { init, update, action, status };
+  function setResumable(value) {
+    resumable = value;
+    layout();
+  }
+  return { init, update, action, status, setResumable };
 })();

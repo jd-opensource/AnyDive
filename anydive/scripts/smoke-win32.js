@@ -18,6 +18,13 @@ if (process.platform !== "win32") throw Error("Windows only");
 const dir = fs.mkdtempSync(path.join(app.getPath("temp"), "anydive-win32-"));
 app.setPath("userData", dir);
 async function exercise() {
+  const display = screen.getPrimaryDisplay();
+  console.log(
+    "Primary display (DIP)",
+    display.size,
+    "scale",
+    display.scaleFactor,
+  );
   const title = "AnyDive " + randomUUID();
   const child = spawn(
     process.execPath,
@@ -97,6 +104,24 @@ async function exercise() {
       bounds.width,
       bounds.height,
     );
+    const { controlHints } = require("../app/windows/grounding");
+    const hints = await controlHints(
+      process.env.ANYDIVE_SMOKE_ASAR
+        ? path.join(
+            path.dirname(process.env.ANYDIVE_SMOKE_ASAR),
+            "ControlHints.exe",
+          )
+        : path.join(__dirname, "../.build/ControlHints.exe"),
+      scope,
+      cap.display,
+      signal,
+    );
+    const button = hints.find(
+      ([role, x, y]) =>
+        role === "Button" && x > 700 && x < 900 && y > 100 && y < 400,
+    );
+    assert(button, "Missing UIA fixture button: " + JSON.stringify(hints));
+    console.log("Verified normalized UIA target", button);
     const receipt = { completed: 0 };
     const text = "AnyDive 测试";
     const point = () => screen.getCursorScreenPoint();
@@ -119,12 +144,19 @@ async function exercise() {
         },
       },
     };
-    await execute(
-      parse('click 500,500\ntype "' + text + '"'),
-      ctx,
-      signal,
-      receipt,
+    await execute(parse("click " + button.slice(1).join(",")), ctx, signal, {
+      completed: 0,
+    });
+    for (let i = 0; i < 20 && !reply.includes("HIT"); i++) await wait(50);
+    assert(reply.includes("HIT"), "UIA center missed the fixture button");
+    await execute(parse("click 500,500"), ctx, signal, receipt);
+    for (let i = 0; i < 20 && !reply.includes("FOCUSED"); i++) await wait(50);
+    assert(
+      reply.includes("FOCUSED"),
+      "The text box did not receive the second click",
     );
+    await cap.frame(null, signal);
+    await execute(parse('type "' + text + '"'), ctx, signal, receipt);
     for (
       let i = 0;
       i < 30 && !reply.includes(Buffer.from(text).toString("base64"));

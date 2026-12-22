@@ -232,11 +232,18 @@ class ChatTransport {
       }
     }
     if (!res.ok)
-      throw Error(
-        (this.label ?? "Custom gateway") +
-          " returned " +
-          res.status +
-          ". Check your model and connection.",
+      throw Object.assign(
+        Error(
+          (this.label ?? "Custom gateway") +
+            " returned " +
+            res.status +
+            ". Check your model and connection.",
+        ),
+        {
+          retryable:
+            [502, 503, 504].includes(res.status) &&
+            !res.headers?.get("retry-after"),
+        },
       );
     let usage;
     const message = await readMessage(

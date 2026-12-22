@@ -69,6 +69,7 @@ module.exports = async ({
     "/app/mac-speech.js",
     "/app/narrator.js",
     "/app/pilot/memory.js",
+    "/app/pilot/task-memory.js",
     "/app/speech-models.js",
     "/app/silero.js",
     "/app/pilot/stream.js",
@@ -103,6 +104,7 @@ module.exports = async ({
   }
   if (electronPlatformName === "linux") return;
   if (electronPlatformName === "win32") {
+    require("./build-control-hints")(root);
     if (
       entries.some((s) =>
         /\/(?:preferences\.json|model-profile\.bin|\.env(?:\..*)?|[^/]+\.(?:key|pem|pfx|p12|log))$/i.test(
@@ -126,6 +128,7 @@ module.exports = async ({
     for (const name of [
       "chat.js",
       "click-loop.js",
+      "grounding.js",
       "visual.js",
       "narration.js",
       "scope.js",
