@@ -1,4 +1,4 @@
-"""Refresh the two README tables using the authenticated GitHub CLI."""
+"""Refresh contributor tables in the root README and its translations."""
 
 import re
 import subprocess
@@ -44,11 +44,10 @@ def render_table(users):
 def main():
     table = render_table(contributors())
     changes = {}
-    for name in ("README.md", "README_zh.md"):
-        path = ROOT / name
+    for path in (ROOT / "README.md", *sorted(ROOT.glob("README_??.md"))):
         original = path.read_text(encoding="utf-8")
         if original.count(START) != 1 or original.count(END) != 1 or original.index(END) < original.index(START):
-            raise ValueError(f"Check contributor markers in {name}")
+            raise ValueError(f"Check contributor markers in {path.name}")
         before, rest = original.split(START)
         _, after = rest.split(END)
         updated = f"{before}{START}\n{table}\n{END}{after}"

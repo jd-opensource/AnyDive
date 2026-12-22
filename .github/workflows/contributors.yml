@@ -31,7 +31,7 @@ jobs:
             git fetch --no-tags --depth=1 origin refs/heads/main
             git switch --detach FETCH_HEAD
             python3 .github/scripts/update_contributors.py
-            git add -- README.md README_zh.md
+            git add -- README.md README_??.md
             if git diff --cached --quiet; then
               echo "Contributor tables are up to date."
               exit 0
