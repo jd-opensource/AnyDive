@@ -95,6 +95,7 @@ async function point(selector) {
     workspace,
   );
 }
+let disconnect = false;
 let desktopFrames = 0,
   desktopRequests = 0;
 let clarify = 0;
@@ -151,6 +152,15 @@ global.fetch = async (url, options) => {
       assert.equal(width, 64);
       assert.equal(height, 64);
       assert(!options.headers.Authorization);
+      if (disconnect) {
+        const context = JSON.parse(request.messages[1].content);
+        assert.equal(context.request, "Keep the original request");
+        if (disconnect === "fail") {
+          disconnect = "resume";
+          return new Response("", { status: 401 });
+        }
+        disconnect = false;
+      }
       if (pointerFailure) {
         pointerFailure = false;
         return desktopCall('click 381,979\npaste "sample"');
@@ -365,6 +375,18 @@ if (simulateMiss) {
   driver.type = (text) => workspace.webContents.insertText(text);
   driver.inputAvailable = () => true;
   driver.typing = driver.physicalClick = () => false;
+}
+const { globalShortcut } = require("electron");
+let toggleBar;
+if (simulateMiss) {
+  const register = globalShortcut.register.bind(globalShortcut);
+  globalShortcut.register = (key, fn) => {
+    if (key === "Control+Space") {
+      toggleBar = fn;
+      return true;
+    }
+    return register(key, fn);
+  };
 }
 loadApp("main");
 app
@@ -609,6 +631,9 @@ app
           await wait(75);
           bar.focus();
           driver.isForeground = () => true;
+          toggleBar();
+          toggleBar();
+          assert(bar.isVisible(), "Repeated shortcut closed the active task");
           driver.typing = () => true;
           await run(
             "input.focus(); input.value=" +
@@ -667,6 +692,30 @@ app
         );
         console.log(
           "Editing preserved inference. Enter and Send replanned with context and blocked late input.",
+        );
+        disconnect = "fail";
+        await run(
+          'input.value="Keep the original request";refresh();$("runTask").click()',
+        );
+        await until(() =>
+          run('!busy && $("answer").textContent.includes("401")'),
+        );
+        await run('anydive.send("hide")');
+        await until(() => !bar.isVisible());
+        toggleBar();
+        await until(() => bar.isVisible());
+        assert(
+          await run(
+            '$("runTask").textContent==="Resume" && !$("runTask").disabled',
+          ),
+        );
+        await run('$("runTask").click()');
+        await until(() =>
+          run('!busy && $("answer").textContent==="Desktop seen"'),
+        );
+        assert.equal(disconnect, false);
+        console.log(
+          "Gateway error, hide and shortcut preserved the original request.",
         );
         const { move, click, type, active } = driver;
         const { WindowsInputError } = loadApp("input-guard");
@@ -849,6 +898,15 @@ app
     await run('tabs("History")');
     await until(() => run('$("historyRows").querySelector("details")!==null'));
     await snapshot(bar, "history");
+    const rows = (await run('anydive.invoke("history")')).rows;
+    const diagnostics = rows
+      .flatMap((row) => row.events)
+      .filter((e) => e.diagnostics);
+    assert.equal(
+      diagnostics.length > 0,
+      process.argv.includes("--windows-beta"),
+    );
+    assert(!JSON.stringify(diagnostics).includes("data:image/"));
     await run("showControlHistory(false)");
     assert(!(await run('anydive.invoke("history")')).enabled);
     await run("showControlHistory(true)");

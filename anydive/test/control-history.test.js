@@ -16,6 +16,30 @@ function fixture(t, storage = fake) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return new ControlHistory(path.join(dir, "journal.bin"), storage);
 }
+test("beta checkpoints mask literal input and credentials and honor history opt-out", async (t) => {
+  const h = fixture(t);
+  await h.ready;
+  const row = h.start("task", "model");
+  const diagnostics = {
+    context: {
+      history: [{ commands: 'paste "secret text"\npress enter' }],
+      request: "https://test.invalid token=123456",
+    },
+    view: { controlCenters: [["Edit", 1, 2]] },
+  };
+  h.event(row, { state: "request", diagnostics });
+  const point = { x: 5, y: 7 };
+  for (let i = 0; i < 100; i++) h.pointer("move", point, point, point);
+  h.enabled = false;
+  h.pointer("click", point, point, point);
+  assert.equal(row.events[0].diagnostics.pointer.length, 96);
+  assert.equal(row.events[0].diagnostics.pointer.at(-1).effect, "move");
+  h.event(row, { state: "request", diagnostics });
+  assert.equal(row.events.length, 1);
+  assert.doesNotMatch(JSON.stringify(row), /secret text|test.invalid|123456/);
+  assert.deepEqual(row.events[0].diagnostics.view, diagnostics.view);
+  h.clear();
+});
 test("History persists bounded, redacted rows and handles interrupted runs", async (t) => {
   const h = fixture(t);
   await h.ready;

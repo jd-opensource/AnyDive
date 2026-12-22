@@ -171,6 +171,7 @@ async function execute(steps, ctx, signal, receipt) {
               throw Error("Move to the selected display first.");
             if (ctx.beforePointer?.(last)) await wait(35);
             await check(true);
+            ctx.verifyClick?.();
             driver.click(
               last,
               s.action === "right" ? "right" : "left",

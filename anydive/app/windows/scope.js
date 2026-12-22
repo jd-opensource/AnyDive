@@ -115,19 +115,19 @@ class WindowScope {
       unavailable();
     return b;
   }
-  async image(signal) {
+  async image(signal, detail = false) {
     const target = this.target,
       b = this.check();
-    const image = await this.thumbnail(target, b);
+    const image = await this.thumbnail(target, b, detail);
     signal?.throwIfAborted();
     if (target !== this.target) unavailable();
     this.check();
     return image;
   }
-  async thumbnail(target, b) {
+  async thumbnail(target, b, detail = false) {
     const scale = Math.min(
       this.screen.getDisplayMatching(b).scaleFactor,
-      1440 / Math.max(b.width, b.height),
+      (detail ? 4096 : 1440) / Math.max(b.width, b.height),
     );
     const size = {
       width: Math.round(b.width * scale),
@@ -158,7 +158,7 @@ class WindowCapture extends Capture {
   async image(region, signal) {
     signal.throwIfAborted();
     const start = performance.now();
-    let img = await this.scope.image(signal);
+    let img = await this.scope.image(signal, !!region?.w);
     if (region?.w) {
       const { width, height } = img.getSize();
       const { x, y, w, h } = region;

@@ -18,7 +18,9 @@ In Control, normal clicks, typing and sending run immediately, including Enter. 
 
 ## Active window controls
 
-Control matching is local. Optional sharing sends filtered active-window labels and positions alongside images. Hidden names and screenshot pixels can contain private information. Error redaction covers common tokens and configured keys on the model error path. It does not sanitize screenshots, audio, model replies or arbitrary logs.
+On Windows, recognized DeepSeek and Kimi models can also receive foreground control roles and normalized centers. The read-only UI Automation helper requests no names or values and never invokes controls. Screenshots may still show sensitive text. Source-only Windows beta diagnostics include filtered task context and geometry in local history.
+
+On other supported platforms, control matching is local. Optional sharing sends filtered active-window labels and positions alongside images. Hidden names and screenshot pixels can contain private information. Error redaction covers common tokens and configured keys on the model error path. It does not sanitize screenshots, audio, model replies or arbitrary logs.
 
 ## Windows Pilot history
 

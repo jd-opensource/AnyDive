@@ -198,6 +198,8 @@ let journal;
 const mac = process.platform === "darwin";
 const openingClause = mac ? require("./voice-prefix").openingClause : null;
 const windows = process.platform === "win32";
+const windowsBeta =
+  windows && !app.isPackaged && process.argv.includes("--windows-beta");
 const supportsPilot = mac || windows;
 const {
   WindowScope,
@@ -287,7 +289,8 @@ async function answerQuestion(input) {
     if (scoped()) await activateScope(epoch);
     else await release();
   } catch (e) {
-    if (questions.pending === pending) stop(e.message);
+    if (questions.pending === pending && !pauseWindowsTask(e.message))
+      stop(e.message);
     return;
   }
   if (questions.pending !== pending) return;
@@ -770,6 +773,21 @@ async function activateScope(token) {
   await scope.activate();
   if (token === epoch) clearStaleBarFocus();
 }
+function pauseWindowsTask(message) {
+  if (!windows || !live?.pilot?.pending) return false;
+  dictation?.invalidate();
+  live.interrupt();
+  finish(message);
+  return true;
+}
+function hideBar() {
+  if (!windows) stop();
+  else if (voice) stop("", true);
+  else if (!live?.pilot && !suspended) stop();
+  else if (busy && !pauseWindowsTask(tr("Paused · Resume or add instructions")))
+    stop();
+  if (!bar.isDestroyed()) bar.hide();
+}
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
@@ -813,8 +831,8 @@ function clearIdleTaskTimer() {
 function stop(message = "", settings = false) {
   driver.endKeyboardWatch?.();
   suspended =
-    windows && settings && !busy
-      ? (live?.pilot?.suspendedTask() ?? suspended)
+    windows && settings
+      ? (live?.pilot?.suspendedTask(true) ?? suspended)
       : null;
   journal?.finish(message ? "failed" : "interrupted", message);
   dictation?.close();
@@ -833,7 +851,8 @@ function stop(message = "", settings = false) {
   tray?.setToolTip("AnyDive");
   globalShortcut.unregister("Escape");
   ui("reset");
-  if (suspended) {
+  if (windows) ui("resumable", !!suspended?.pending);
+  if (suspended?.pending) {
     message = tr("Paused · Resume or add instructions");
     clearIdleTaskTimer();
   }
@@ -910,6 +929,7 @@ function finish(message) {
   busy = false;
   taskStatus?.finish(voice, !!live?.pilot?.pending);
   status(message);
+  if (windows) ui("resumable", !!live?.pilot?.pending);
   ui("busy", false);
   if (!voice) {
     globalShortcut.unregister("Escape");
@@ -971,7 +991,7 @@ function arm() {
       try {
         current = await cursor();
       } catch (e) {
-        if (id === monitor) stop(e.message);
+        if (id === monitor && !pauseWindowsTask(e.message)) stop(e.message);
         return;
       } finally {
         reading = false;
@@ -989,7 +1009,7 @@ function arm() {
         try {
           scope.check();
         } catch (e) {
-          stop(tr(e.message));
+          if (!pauseWindowsTask(tr(e.message))) stop(tr(e.message));
           return;
         }
       }
@@ -1467,6 +1487,18 @@ async function approveDeletion(detail, acknowledge) {
   return token === epoch;
 }
 function tracePointer(point, effect, dy) {
+  if (windowsBeta && journal?.enabled) {
+    try {
+      journal.pointer(
+        effect,
+        point,
+        screen.dipToScreenPoint(point),
+        driver.cursorPosition(),
+      );
+    } catch {
+      /* Diagnostics must never delay recovery or interrupt input. */
+    }
+  }
   const bounds = screen.getDisplayNearestPoint(point).bounds;
   mark(
     {
@@ -1669,6 +1701,33 @@ function connect(preparedKey) {
             ...((mac || windows) && { correctionLimit: 3 }),
             ...(windows && {
               holdingForCommand,
+              recover(message) {
+                if (client !== live) return;
+                const detail = tr(redact(message, key));
+                finish(
+                  detail + " · " + tr("Paused · Resume or add instructions"),
+                );
+              },
+              foreground: () => scope.api.active(),
+              windowState: (handle) =>
+                JSON.stringify([
+                  scope.api.pid(handle),
+                  scope.api.bounds(handle),
+                ]),
+              controlHints: (display, signal, handle) =>
+                require("./windows/grounding").controlHints(
+                  path.join(
+                    app.isPackaged
+                      ? process.resourcesPath
+                      : path.join(__dirname, "../.build"),
+                    "ControlHints.exe",
+                  ),
+                  scope,
+                  display,
+                  signal,
+                  handle,
+                ),
+              beta: windowsBeta,
               clickLoop: () =>
                 require("./windows/click-loop").clickLoop(sample),
               trace(row) {
@@ -2119,10 +2178,7 @@ ipcMain.on("resize", (event, height, settings, mode) => {
     bar.setBounds(next);
 });
 ipcMain.on("stop", (_, reason) => stop("", reason === "settings"));
-ipcMain.on("hide", () => {
-  stop();
-  if (!bar.isDestroyed()) bar.hide();
-});
+ipcMain.on("hide", hideBar);
 ipcMain.on("audio", (_, bytes) => {
   if (voice && !reviewing())
     (dictation || live)?.audio(
@@ -2572,7 +2628,8 @@ ipcMain.on("command", (event, input, id) => {
 });
 async function submit(input, voiceMetrics, earlyResult) {
   if (!input.trim()) return;
-  if (windows && !live?.pilot?.pending) ui("trace", null);
+  if (windows && !live?.pilot?.pending && !suspended?.pending)
+    ui("trace", null);
   const submitted = performance.now();
   const visual = visualInput();
   const step = !visual && shortcuts.match(input, config.language);
@@ -2655,7 +2712,10 @@ async function submit(input, voiceMetrics, earlyResult) {
       });
     }
   } catch (e) {
-    if (token === epoch) stop(tr(redact(e.message)));
+    if (token === epoch) {
+      const message = tr(redact(e.message));
+      if (!pauseWindowsTask(message)) stop(message);
+    }
   }
 }
 function windowFor(file, options) {
@@ -2892,10 +2952,17 @@ else
         previous = driver.active();
       });
     const toggle = () => {
-      if (bar.isFocused()) {
-        stop();
-        bar.hide();
-      } else show();
+      if (
+        windows &&
+        (busy ||
+          live?.pilot?.pending ||
+          suspended?.pending ||
+          questions.pending)
+      ) {
+        // Repeated activation while composing must never cancel a task.
+        show();
+      } else if (barFocused()) hideBar();
+      else show();
     };
     shortcut = globalShortcut.register("Control+Space", toggle)
       ? "Ctrl + Space"

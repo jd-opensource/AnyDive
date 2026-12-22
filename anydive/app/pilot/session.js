@@ -3,7 +3,8 @@ const interaction = require("../interaction");
 const { DesktopFormatError } = require("../chat-stream");
 const { Memory, excerpt } = require("./memory");
 const { Transport } = require("./transport");
-const { planBatch, instructions } = require("./dsl");
+const { planBatch, pilotInstructions } = require("./dsl");
+const { recordInputs, recordChoice, taskContext } = require("./task-memory");
 const { CommandStream } = require("./stream");
 const { execute, sendsInput } = require("./execute");
 const {
@@ -160,12 +161,16 @@ class Pilot {
   }
   // A settings round trip closes the transport and capture. Only retain
   // conversational state. Never transfer a frame or a proposed input batch.
-  suspendedTask() {
-    if (!this.pending) return;
+  suspendedTask(includeConversation = false) {
+    if (!this.pending && !(includeConversation && this.memory.context()))
+      return;
     return {
       goal: this.goal,
-      pending: this.pending,
+      pending: !!this.pending,
       progress: this.progress,
+      taskMemory: structuredClone(this.taskMemory),
+      seen: new Set(this.seen),
+      sequence: this.sequence,
       clarification: this.clarification,
       log: structuredClone(this.log),
       conversation: this.memory.context(),
@@ -182,6 +187,7 @@ class Pilot {
   close() {
     this.listening = false;
     this.memory.clear();
+    this.taskMemory = undefined;
     this.pause();
     this.log = [];
     this.goal = "";
@@ -207,6 +213,10 @@ class Pilot {
       .toLowerCase()
       .replace(/[.。!！?？,，]+$/u, "");
     const windows = (env.platform ?? process.platform) === "win32";
+    const assisted =
+      windows &&
+      !!env.controlHints &&
+      require("../windows/grounding").assistedModel(c.model);
     const confirm = windows && /^(?:确认|确认执行|确定|confirm)$/u.test(cmd);
     const resume =
       interaction.resume(cmd) &&
@@ -221,6 +231,7 @@ class Pilot {
       this.goal = "";
       this.clarification = null;
       this.log = [];
+      this.taskMemory = undefined;
       this.memory.clear();
       this.wire.previous = null;
       local = tr("Task cancelled");
@@ -260,6 +271,10 @@ class Pilot {
     if (!this.pending) {
       this.clarification = null;
       this.progress = 0;
+      if (windows) this.log = [];
+      this.taskMemory = windows
+        ? { edits: [], interactions: [], choices: [] }
+        : undefined;
     }
     const redirected = windows && wasPending && !resume;
     this.goal =
@@ -289,7 +304,7 @@ class Pilot {
       parallel_tool_calls: false,
       instructions: question
         ? interaction.answerOnly + "\n" + c.preferences
-        : instructions +
+        : pilotInstructions(assisted) +
           (c.macShortcuts ? "\n" + c.macShortcuts : "") +
           (c.askUser ? interaction.instructions : "") +
           (c.askUser ? questions.instructions : "") +
@@ -307,6 +322,7 @@ class Pilot {
       guardedBatch,
       spent = 0,
       corrections = 0;
+    let retriedConnection = false;
     let acted = false,
       pointerReplanned = false;
     // One fresh decision per request, shared by streamed moves and final batches.
@@ -322,7 +338,10 @@ class Pilot {
       return true;
     };
     const finish = (answer, aside = false) => {
-      this.memory.add(resume ? this.goal : text, answer);
+      this.memory.add(
+        resume || (redirected && !aside) ? this.goal : text,
+        answer,
+      );
       if (question || aside) {
         this.goal = priorGoal;
         this.pending = wasPending;
@@ -364,6 +383,8 @@ class Pilot {
           }
           this.captureRevision = revision;
         }
+        const foreground = assisted ? env.foreground?.() : undefined;
+        const windowState = foreground && env.windowState?.(foreground);
         let frame;
         try {
           frame = await cap.frame(region, combined);
@@ -393,6 +414,20 @@ class Pilot {
           ...frame.metrics,
         };
         const description = { frame: ++this.sequence, ...frame.meta };
+        if (assisted) {
+          const hints = await env.controlHints(
+            cap.display,
+            combined,
+            foreground,
+          );
+          combined.throwIfAborted();
+          if (revision !== env.displayRevision?.()) continue;
+          if (
+            hints.length &&
+            (!foreground || env.windowState?.(foreground) === windowState)
+          )
+            description.controlCenters = hints;
+        }
         const firstSpeechFrame = i === 0 && onset;
         const image = {
           role: "user",
@@ -425,6 +460,13 @@ class Pilot {
             content: JSON.stringify({
               conversation: this.memory.context(),
               history: this.log.slice(-12),
+              ...taskContext(
+                this.taskMemory,
+                this.log,
+                this.clarification?.answer,
+              ),
+              ...(windows &&
+                this.progress > 0 && { completedSteps: this.progress }),
               clarification: this.clarification?.answer,
               request: question ? text : this.goal,
               pausedGoal: question ? this.goal : undefined,
@@ -480,6 +522,16 @@ class Pilot {
             frame: description.frame,
             model: c.model,
             detail: question ? text : this.goal,
+            ...(env.beta && {
+              diagnostics: {
+                context: JSON.parse(checkpoint()[0].content),
+                view: description,
+                bounds: cap.display?.bounds,
+                scale: cap.display?.scaleFactor,
+                resume,
+                redirected,
+              },
+            }),
           });
           r = await this.wire.send(
             base,
@@ -520,6 +572,28 @@ class Pilot {
             this.wire.previous = null;
             output = undefined;
             cap.fence();
+            continue;
+          }
+          if (
+            windows &&
+            env.recover &&
+            !combined.aborted &&
+            !stream.started &&
+            !retriedConnection &&
+            !env.holdingForCommand?.() &&
+            (error.retryable ||
+              ["ECONNRESET", "ETIMEDOUT", "UND_ERR_SOCKET"].includes(
+                error.cause?.code,
+              ))
+          ) {
+            retriedConnection = true;
+            trace("retry", error);
+            this.wire.previous = null;
+            output = undefined;
+            cap.fence();
+            await require("node:timers/promises").setTimeout(500, null, {
+              signal: combined,
+            });
             continue;
           }
           if (
@@ -646,6 +720,8 @@ class Pilot {
               progress: this.progress,
               goal: this.goal,
             };
+          if (this.taskMemory)
+            recordChoice(this.taskMemory, answer, description.frame);
           this.log.push(answer);
           this.log = this.log.slice(-12);
           acted = false;
@@ -696,7 +772,7 @@ class Pilot {
         }
         let steps;
         try {
-          const plan = planBatch(call.input, env.platform);
+          const plan = planBatch(call.input, env.platform, assisted);
           steps = plan.steps;
           if (plan.commands) {
             call = {
@@ -706,8 +782,9 @@ class Pilot {
                 .filter(Boolean)
                 .join("\n"),
             };
-            stream.receipt.screenCheck =
-              "The batch ends at the Windows key. Verify the visible target on the new screen before typing. No later input was sent.";
+            stream.receipt.screenCheck = plan.verifyClick
+              ? "Stopped after the click. No following input was sent. Check the target and focus before continuing."
+              : "The batch ends at the Windows key. Verify the visible target on the new screen before typing. No later input was sent.";
           }
         } catch (error) {
           if (stream.started) {
@@ -843,9 +920,19 @@ class Pilot {
         if (env.trace || audit)
           signal.addEventListener("abort", interrupted, { once: true });
         try {
+          const controls = this.controls(cap.display, inputWatch, revision);
+          if (description.controlCenters && foreground) {
+            controls.verifyClick = () => {
+              if (
+                env.foreground() !== foreground ||
+                env.windowState?.(foreground) !== windowState
+              )
+                throw new Reobserve("Foreground window changed");
+            };
+          }
           await (env.execute || execute)(
             steps.slice(receipt.completed),
-            this.controls(cap.display, inputWatch, revision),
+            controls,
             combined,
             receipt,
           );
@@ -909,12 +996,16 @@ class Pilot {
         } finally {
           if (env.trace || audit)
             signal.removeEventListener("abort", interrupted);
-          if (this.run === run) this.progress += receipt.completed;
+          if (this.run === run) {
+            this.progress += receipt.completed;
+          }
           times.actions = receipt.completed;
           times.execution =
             performance.now() - actionStart + (times.streamingMs || 0);
           receipt.remaining = steps.length - receipt.completed;
           if (combined.aborted || receipt.remaining) receipt.interrupted = true;
+          if (this.run === run && this.taskMemory)
+            recordInputs(this.taskMemory, steps, receipt);
           record();
         }
         const { commands, ...result } = receipt;
@@ -943,11 +1034,18 @@ class Pilot {
           this.pause();
           if (message === "Deletion cancelled") {
             this.pending = false;
+            this.taskMemory = undefined;
             this.clarification = null;
             this.goal = "";
             this.log = [];
           }
           c.done(c.translate(message));
+        } else if (windows && this.pending && env.recover) {
+          // Close the broken transport, keeping only the current session.
+          // A resume starts with a new image and the last known receipt.
+          this.pause();
+          this.wire.previous = null;
+          env.recover(message);
         } else c.fail(message);
       }
     } finally {

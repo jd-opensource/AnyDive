@@ -447,6 +447,9 @@ anydive.on("ui", async (name, data) => {
     case "status":
       status(data);
       break;
+    case "resumable":
+      windowsBar.setResumable(data);
+      break;
     case "trace":
       if (data) traceView.add(data);
       else traceView.clear();
