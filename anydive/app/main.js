@@ -199,22 +199,7 @@ let journal;
 const mac = process.platform === "darwin";
 const openingClause = mac ? require("./voice-prefix").openingClause : null;
 const windows = process.platform === "win32";
-const windowsBeta =
-  windows &&
-  (require("../package.json").localWindowsBeta === true ||
-    (!app.isPackaged && process.argv.includes("--windows-beta")));
-const appTitle = windowsBeta ? "AnyDive Beta" : "AnyDive";
-const betaLab = windowsBeta ? new (require("../beta/lab").BetaLab)() : null;
-let betaRun;
-function dataDirectory() {
-  const root = app.getPath("userData");
-  return windowsBeta
-    ? require("../beta/profile").betaDirectory(
-        root,
-        (provider, saved) => !!safeReadKey(provider, saved, safeStorage),
-      )
-    : root;
-}
+const appTitle = "AnyDive";
 const supportsPilot = mac || windows;
 const {
   WindowScope,
@@ -493,29 +478,6 @@ if (windows) {
     return selected;
   });
 }
-if (betaLab) {
-  ipcMain.handle("windows:beta", async (event, op, data) => {
-    checkBarSender(event);
-    await journal.ready;
-    if (op === "read") {
-      return betaLab.snapshot(journal);
-    }
-    checkBar(event);
-    if (op === "start") {
-      if (live?.pilot?.pending || suspended?.pending || questions.pending)
-        throw Error("请先继续或结束暂停中的任务");
-      if (!config.onboarded || !usingPilot())
-        throw Error("请在设置里配置自定义网关或 DeepSeek 视觉模型");
-      const { run, prompt } = betaLab.start(journal, data, scoped());
-      stop();
-      betaRun = run;
-      void submit(prompt);
-      return;
-    }
-    betaLab.change(journal, op, data);
-    return betaLab.snapshot(journal);
-  });
-}
 const apiKey = () =>
   provider() === "deepseek"
     ? pilotProfile()
@@ -653,7 +615,6 @@ function settings() {
     performance: summary(),
     provider: provider(),
     windowsProviders: windows ? windowsProviders : undefined,
-    windowsBeta,
     locale,
     fallbackProvider: availableKey(config) || "gemini",
     defaults,
@@ -885,7 +846,6 @@ function stop(message = "", settings = false) {
     windows && settings
       ? (live?.pilot?.suspendedTask(true) ?? suspended)
       : null;
-  if (!suspended?.pending) betaRun = undefined;
   journal?.finish(message ? "failed" : "interrupted", message);
   dictation?.close();
   dictation = null;
@@ -915,7 +875,7 @@ function updateTrayMenu() {
   taskStatus?.render();
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: tr("Show AnyDive") + (windowsBeta ? " Beta" : ""), click: show },
+      { label: tr("Show AnyDive"), click: show },
       ...(supportsPilot
         ? [
             {
@@ -974,7 +934,6 @@ function finish(message) {
           : "done",
     message,
   );
-  if (!live?.pilot?.pending) betaRun = undefined;
   guard.reset();
   visibility?.restore();
   tray?.setToolTip(voice ? listeningTip() : appTitle);
@@ -1393,7 +1352,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
       continue;
     }
     if (a === "create_text") {
-      document = await createText(dataDirectory(), s.text);
+      document = await createText(app.getPath("userData"), s.text);
       result = [
         result,
         tr("Saved {file}", {
@@ -1540,18 +1499,6 @@ async function approveDeletion(detail, acknowledge) {
   return token === epoch;
 }
 function tracePointer(point, effect, dy) {
-  if (windowsBeta && journal?.enabled) {
-    try {
-      journal.pointer(
-        effect,
-        point,
-        screen.dipToScreenPoint(point),
-        driver.cursorPosition(),
-      );
-    } catch {
-      /* Diagnostics must never delay recovery or interrupt input. */
-    }
-  }
   const bounds = screen.getDisplayNearestPoint(point).bounds;
   mark(
     {
@@ -1772,29 +1719,7 @@ function connect(preparedKey) {
                   scope.api.pid(handle),
                   scope.api.bounds(handle),
                 ]),
-              ...(!app.isPackaged &&
-              windowsBeta &&
-              process.argv.includes("--control-hints")
-                ? {
-                    controlHints: (display, signal, handle) =>
-                      require("./windows/grounding").controlHints(
-                        path.join(
-                          app.isPackaged
-                            ? process.resourcesPath
-                            : path.join(__dirname, "../.build"),
-                          "ControlHints.exe",
-                        ),
-                        scope,
-                        display,
-                        signal,
-                        handle,
-                      ),
-                  }
-                : {
-                    analyzeView: require("./windows/visual-centers")
-                      .analyzeView,
-                  }),
-              beta: windowsBeta,
+              analyzeView: require("./windows/visual-centers").analyzeView,
               clickLoop: () =>
                 require("./windows/click-loop").clickLoop(sample),
               trace(row) {
@@ -2745,7 +2670,6 @@ async function submit(input, voiceMetrics, earlyResult) {
               configuredSpeech(config).speechModel
           : "",
       );
-      if (row && betaRun) row.beta = betaRun;
       journal.voice(row, input, voiceMetrics);
     }
     if (scoped()) {
@@ -2861,7 +2785,10 @@ if (supportsPilot && process.argv.includes("--check-local-settings")) {
     };
     try {
       const prefs = JSON.parse(
-        fs.readFileSync(path.join(dataDirectory(), "preferences.json"), "utf8"),
+        fs.readFileSync(
+          path.join(app.getPath("userData"), "preferences.json"),
+          "utf8",
+        ),
       );
       result.configured = !!prefs.onboarded;
       if (windows && speechSource(prefs) === "api") {
@@ -2951,7 +2878,7 @@ else
         console.warn("Application discovery unavailable"),
       );
 
-    configPath = path.join(dataDirectory(), "preferences.json");
+    configPath = path.join(app.getPath("userData"), "preferences.json");
     if (fs.existsSync(configPath)) {
       try {
         const saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -2983,7 +2910,6 @@ else
         path.join(path.dirname(configPath), "control-history.bin"),
         safeStorage,
         config.recordHistory !== false,
-        { beta: windowsBeta },
       );
     // Optional one-shot session credential via a private pipe, never argv or preferences.
     if (

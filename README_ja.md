@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="AnyDive の macOS 版をダウンロード"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 プレビュー版をダウンロード"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 プレビュー版をダウンロード"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E7%89%88-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android プレビュー版の APK をダウンロード"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%E3%83%AD%E3%83%9C%E3%83%83%E3%83%88%E3%81%AE%E3%83%87%E3%83%A2-3454F5?style=for-the-badge" alt="ロボットのデモを試す"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat%20%E3%82%B0%E3%83%AB%E3%83%BC%E3%83%97-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="AnyDive の WeChat グループに参加"></a>
@@ -62,7 +62,7 @@ AnyDive は、コンピューターを操作する **Computer-Use Agent（CUA）
 
 | やりたいこと | 最初に読むもの | 必要な環境 |
 | --- | --- | --- |
-| **パソコンを声でリアルタイムに操作する**。短い指示から複数のアプリにまたがる作業まで対応 | [macOS の設定](#anydive-macos) · [Windows プレビュー版](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Apple シリコン搭載 Mac または Windows 11 x64 |
+| **パソコンを声でリアルタイムに操作する**。短い指示から複数のアプリにまたがる作業まで対応 | [macOS の設定](#anydive-macos) · [Windows プレビュー版](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7) | Apple シリコン搭載 Mac または Windows 11 x64 |
 | **Android スマートフォンを声やテキストで操作する** | [Android プレビュー版](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Mac の設定とペアリング](mobile_anydive/PHONE_EN.md) | Android 13 以上のスマートフォンと Mac |
 | **仮想ロボットを声で操作する**。片腕または両腕で物をつかんで移動させる | [RUA ① · LIBERO と RoboDojo](#rua-manipulation) | Linux シミュレーションホストとブラウザー |
 | **ロボットにパソコンを操作させる**。仮想のマウスとキーボードを使っている途中でも指示を変更可能 | [RUA ② · ROSWorld](#rua-computer) | NVIDIA GPU 搭載サーバーとブラウザー |
@@ -279,7 +279,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>プレビュー版を提供中</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Windows 11 x64 プレビュー版</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7">Windows 11 x64 プレビュー版</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>

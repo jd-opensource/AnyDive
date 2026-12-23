@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/F%C3%BCr%20macOS%20laden-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="AnyDive für macOS herunterladen"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Vorschau-2458B5?style=for-the-badge&amp;logoColor=white" alt="Vorschau für Windows x64 herunterladen"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Vorschau-2458B5?style=for-the-badge&amp;logoColor=white" alt="Vorschau für Windows x64 herunterladen"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20Vorschau-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="APK der Android-Vorschau herunterladen"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Roboter--Demos-3454F5?style=for-the-badge" alt="Roboter-Demos ausprobieren"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat--Gruppe-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Der AnyDive-Gruppe auf WeChat beitreten"></a>
@@ -62,7 +62,7 @@ AnyDive vereint **Computer-Use Agents (CUA)** und **Robot-Use Agents (RUA)** in 
 
 | Was du tun möchtest | Einstieg | Voraussetzungen |
 | --- | --- | --- |
-| **Den Computer in Echtzeit per Sprache steuern**, vom kurzen Befehl bis zur Aufgabe in mehreren Apps | [macOS einrichten](#anydive-macos) · [Windows-Vorschau](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Mac mit Apple-Chip oder Windows 11 x64 |
+| **Den Computer in Echtzeit per Sprache steuern**, vom kurzen Befehl bis zur Aufgabe in mehreren Apps | [macOS einrichten](#anydive-macos) · [Windows-Vorschau](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7) | Mac mit Apple-Chip oder Windows 11 x64 |
 | **Ein Android-Smartphone per Sprache oder Text steuern** | [Android-Vorschau](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Mac einrichten und Geräte koppeln](mobile_anydive/PHONE_EN.md) | Smartphone mit Android 13 oder neuer und ein Mac |
 | **Simulierte Roboter per Sprache anleiten**, mit einem oder zwei Armen nach Gegenständen zu greifen und sie zu bewegen | [RUA ① · LIBERO und RoboDojo](#rua-manipulation) | Linux-Rechner für die Simulation und ein Browser |
 | **Einen Computer von einem Roboter bedienen lassen** und die Anweisungen ändern, während der Roboter die simulierte Maus und Tastatur benutzt | [RUA ② · ROSWorld](#rua-computer) | Server mit NVIDIA-GPU und ein Browser |
@@ -279,7 +279,7 @@ Verwende vom Stammverzeichnis des Repositorys aus die oben erstellte Umgebung `.
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>Vorschau verfügbar</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Vorschau für Windows 11 x64</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7">Vorschau für Windows 11 x64</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>
