@@ -880,6 +880,25 @@ footer button {
   padding-inline: 1px;
   font-size: 11.5px;
 }
+#localKeys {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+#localKeys .row {
+  justify-content: space-between;
+  gap: 8px;
+}
+#localKeys button {
+  font-size: 12px;
+}
+#localKeys #forgetAllKeys,
+#localKeys #removeAllKeys {
+  color: #c23b50;
+}
+#localKeys #confirmKeyRemoval {
+  justify-content: flex-end;
+}
 #historyPage .row {
   display: flex;
   align-items: center;
@@ -901,6 +920,42 @@ footer button {
 #historyPage #clearHistory,
 #historyPage :is(.failed, .rejected, .interrupted) {
   color: light-dark(#b32942, #ffadbd);
+}
+#memoryPanel {
+  margin: 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 12px;
+  font: 13px/1.5 system-ui;
+}
+#memoryPanel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#memoryCount {
+  float: right;
+  color: var(--muted);
+  font-weight: 400;
+}
+#memoryPanel label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+}
+#memoryPanel select {
+  width: auto;
+  font-size: 13px;
+}
+#memoryPanel input {
+  width: 16px;
+  height: 16px;
+}
+#memoryInfo {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 #historyRows {
   user-select: text;

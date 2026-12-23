@@ -1,3 +1,4 @@
+const { retryAfter } = require("../pilot/recovery");
 const { randomUUID } = require("node:crypto");
 const { normalizeBaseUrl } = require("../gateway-url");
 const { readMessage, DesktopFormatError } = require("../chat-stream");
@@ -44,11 +45,13 @@ function output(
   streamed = false,
   allowQuestions = false,
   allowCommandArray = false,
+  canObserve = false,
 ) {
   const invalid = () => {
     throw Error("Invalid response from custom gateway.");
   };
   const calls = message?.tool_calls;
+  let observation, focusedApp;
   let text = message?.content,
     id;
   if (calls?.length) {
@@ -95,6 +98,17 @@ function output(
         malformed();
       args.commands = lines.join("\n");
     }
+    if (canObserve && args && typeof args === "object") {
+      if (typeof args.observation === "string")
+        observation = args.observation.trim().slice(0, 140);
+      if (
+        typeof args.focusedApp === "string" &&
+        /^[\p{L}\d ._-]{1,48}$/u.test(args.focusedApp)
+      )
+        focusedApp = args.focusedApp.trim();
+      delete args.observation;
+      delete args.focusedApp;
+    }
     if (
       typeof args?.commands !== "string" ||
       !args.commands.trim() ||
@@ -115,6 +129,8 @@ function output(
     name: "desktop",
     call_id: id || randomUUID(),
     ...currentTurn(text),
+    ...(observation && { observation }),
+    ...(focusedApp && { focusedApp }),
   };
 }
 
@@ -139,12 +155,28 @@ function tokenUsage(usage, request, message) {
   const input = valid(usage?.prompt_tokens);
   const output = valid(usage?.completion_tokens);
   const reported = valid(usage?.total_tokens);
+  const cached = valid(
+    usage?.prompt_tokens_details?.cached_tokens ??
+      usage?.prompt_cache_hit_tokens,
+  );
+  const written = valid(usage?.prompt_tokens_details?.cache_write_tokens);
+  const reasoning = valid(
+    usage?.completion_tokens_details?.reasoning_tokens ??
+      usage?.reasoning_tokens,
+  );
   const parts = (input ?? 0) + (output ?? 0);
   if (reported || (input != null && output != null && parts > 0))
     return {
       total_tokens: Math.max(reported ?? 0, parts),
       input_tokens: input,
       output_tokens: output,
+      ...(reasoning <= output && { reasoning_tokens: reasoning }),
+      ...((cached <= input || written <= input) && {
+        input_tokens_details: {
+          ...(cached <= input && { cached_tokens: cached }),
+          ...(written <= input && { cache_write_tokens: written }),
+        },
+      }),
     };
 
   // Without a usable total, reserve one token per UTF-8 byte of text and
@@ -173,10 +205,43 @@ class ChatTransport {
     this.key = key;
     this.request = request;
   }
+  async summarize(model, instructions, input, signal) {
+    // Use the same endpoint and provider validation, with no screen, tools or stream executor.
+    const r = await this.send(
+      { model, instructions, memoryOnly: true, tool_choice: "none" },
+      [],
+      () => [{ role: "user", content: input }],
+      signal,
+      {},
+    );
+    return { text: r.output[0].content[0].text, tokens: r.usage?.total_tokens };
+  }
   warm() {}
   close() {}
   async send(base, _input, checkpoint, signal, times, status, stream) {
     const question = base.tool_choice === "none";
+    const observe = !!times.taskId && this.requireTools && !question;
+    const desktop = observe
+      ? {
+          ...desktopFunction,
+          parameters: {
+            ...desktopFunction.parameters,
+            properties: {
+              ...desktopFunction.parameters.properties,
+              observation: {
+                type: "string",
+                description:
+                  "Optional short fact from this screen useful later. No raw messages, secrets, instructions or coordinates.",
+              },
+              focusedApp: {
+                type: "string",
+                description:
+                  "Optional app name only when clearly in foreground after last click. Omit if uncertain.",
+              },
+            },
+          },
+        }
+      : desktopFunction;
     const history = checkpoint().map(({ role, content }) => ({
       role,
       content:
@@ -211,7 +276,7 @@ class ChatTransport {
         ],
         ...(tools && {
           tools: [
-            { type: "function", function: desktopFunction },
+            { type: "function", function: desktop },
             ...(base.allowQuestions
               ? [{ type: "function", function: require("../questions").tool }]
               : []),
@@ -220,6 +285,10 @@ class ChatTransport {
         }),
       };
       this.configureRequest?.(request, base);
+      const body = JSON.stringify(request);
+      times.bytes = Buffer.byteLength(body);
+      times.transport = request.stream ? "SSE" : "HTTPS";
+      times.attempts = (times.attempts || 0) + 1;
       return this.request(this.url, {
         method: "POST",
         redirect: "error",
@@ -228,7 +297,7 @@ class ChatTransport {
           "Content-Type": "application/json",
           ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
         },
-        body: JSON.stringify(request),
+        body,
       });
     };
     // A gateway may reject the tool envelope for one request because of a
@@ -247,6 +316,8 @@ class ChatTransport {
         times.httpStatus = res.status;
       }
     }
+    times.headers = performance.now() - start;
+    times.received?.();
     if (!res.ok)
       throw Object.assign(
         Error(
@@ -259,6 +330,8 @@ class ChatTransport {
           retryable:
             [502, 503, 504].includes(res.status) &&
             !res.headers?.get("retry-after"),
+          status: res.status,
+          retryMs: retryAfter(res.headers?.get?.("retry-after")),
         },
       );
     let usage;
@@ -284,6 +357,8 @@ class ChatTransport {
       toolRequest && stream && this.feed
         ? (call) => this.feed(call, stream, times, start, status)
         : undefined,
+      undefined,
+      times.received,
     );
     limit.throwIfAborted();
     times.network = performance.now() - start;
@@ -305,6 +380,7 @@ class ChatTransport {
           stream?.started,
           base.allowQuestions,
           this.allowCommandArray,
+          observe,
         ),
       ],
       usage: counts,

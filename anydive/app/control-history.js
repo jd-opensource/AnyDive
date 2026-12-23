@@ -20,6 +20,30 @@ function commands(value, key) {
     "$1$2 [redacted]",
   );
 }
+// Strict allow-list: raw packets, image data, URLs and provider headers
+// must never hitch a ride into history as diagnostics.
+function metrics(raw) {
+  if (!raw) return;
+  const data = {};
+  for (const key of "round attempt revision capture encode settle firstPacket firstCommand modelMs execution overlap firstInput firstEffect keyAgeMs sinceAutoKeyMs bytes attempts retryMs afterFrame changeScore similarClicks overlappingCrops repeatedCycles".split(
+    " ",
+  )) {
+    if (Number.isFinite(raw[key]) && raw[key] >= 0) data[key] = raw[key];
+  }
+  if (typeof raw.screenChanged === "boolean")
+    data.screenChanged = raw.screenChanged;
+  if (["WS", "SSE", "HTTPS"].includes(raw.transport))
+    data.transport = raw.transport;
+  if (
+    ["delta", "checkpoint", "changed", "expired", "periodic", "http"].includes(
+      raw.chain,
+    )
+  )
+    data.chain = raw.chain;
+  if (["sent", "unknown", "none"].includes(raw.dispatch))
+    data.dispatch = raw.dispatch;
+  return data;
+}
 class ControlHistory {
   constructor(file, storage, enabled = true) {
     this.file = file;
@@ -32,12 +56,12 @@ class ControlHistory {
   }
   async load() {
     const prior = this.rows;
+    let migrate = false;
     try {
       if (!(await this.storage.isAsyncEncryptionAvailable())) return;
       if (fs.existsSync(this.file) && prior === this.rows) {
-        const { result } = await this.storage.decryptStringAsync(
-          fs.readFileSync(this.file),
-        );
+        const { result, shouldReEncrypt } =
+          await this.storage.decryptStringAsync(fs.readFileSync(this.file));
         if (prior === this.rows) {
           const stored = JSON.parse(result);
           if (!Array.isArray(stored)) return;
@@ -49,14 +73,82 @@ class ControlHistory {
             }
           }
           this.rows = [...this.rows, ...stored].slice(0, limit);
+          migrate = shouldReEncrypt;
         }
       }
       this.durable = true;
-      if (prior.length) this.changed();
+      if (migrate && this.rows.length) await this.flush();
+      else if (prior.length) this.changed();
     } catch {}
   }
   snapshot() {
-    return { enabled: this.enabled, durable: this.durable, rows: this.rows };
+    return {
+      enabled: this.enabled,
+      durable: this.durable,
+      rows: this.rows.map(({ recovery, ...row }) => ({
+        ...row,
+        ...(recovery && { resumable: true }),
+      })),
+    };
+  }
+  forget() {
+    for (const row of this.rows) delete row.recovery;
+    this.changed();
+  }
+  remember(row, state, route, key) {
+    if (!this.enabled || !row || this.current !== row || !route) return;
+    this.forget();
+    // Never recover a truncated or redacted instruction. No screenshot,
+    // typed payload, pending DSL or coordinate is part of a checkpoint.
+    if (
+      !state.updates.length ||
+      state.updates.some((u) => !u.text || clean(u.text, key) !== u.text)
+    )
+      return;
+    row.recovery = {
+      v: 1,
+      route,
+      id: state.id,
+      revision: state.revision,
+      progress: state.progress,
+      frame: state.frame,
+      round: state.round,
+      uncertain: state.uncertain,
+      updates: state.updates.map(({ revision, text }) => ({ revision, text })),
+      milestones: state.milestones.map(
+        ({ frame, actions, partialCharacters, effect }) => ({
+          frame,
+          actions: actions.filter((a) =>
+            /^(click|double|right|press|hotkey|drag|type|paste|scroll|down|up|keydown|keyup|release)$/.test(
+              a,
+            ),
+          ),
+          ...(effect === "unknown" && { effect }),
+          ...(Number.isSafeInteger(partialCharacters) && { partialCharacters }),
+        }),
+      ),
+    };
+  }
+  recovery(route) {
+    if (!this.enabled) return;
+    const row = this.rows.find((r) => r.recovery);
+    const saved = row?.recovery;
+    if (
+      saved?.v !== 1 ||
+      saved.route !== route ||
+      !["paused", "failed", "interrupted", "rejected", "unverified"].includes(
+        row.state,
+      )
+    )
+      return;
+    if (
+      !Array.isArray(saved.updates) ||
+      !saved.updates.length ||
+      !Array.isArray(saved.milestones) ||
+      saved.updates.some((u) => !u.text || clean(u.text) !== u.text)
+    )
+      return;
+    return structuredClone(saved);
   }
   changed() {
     if (!this.durable || this.timer) return;
@@ -139,8 +231,23 @@ class ControlHistory {
       answer: clean(item.answer, key),
       tokens: Number(raw.tokens) || 0,
       estimated: !!raw.estimated,
+      ...(raw.timing && { timing: metrics(raw.timing) }),
       ...(["stream", "fallback"].includes(raw.inklingMode) && {
         inklingMode: raw.inklingMode,
+      }),
+      ...((raw.timing || ["stream", "fallback"].includes(raw.inklingMode)) && {
+        cachedTokens:
+          Number.isSafeInteger(raw.cachedTokens) &&
+          raw.cachedTokens >= 0 &&
+          raw.cachedTokens <= raw.inputTokens
+            ? raw.cachedTokens
+            : undefined,
+        writtenTokens:
+          Number.isSafeInteger(raw.writtenTokens) &&
+          raw.writtenTokens >= 0 &&
+          raw.writtenTokens <= raw.inputTokens
+            ? raw.writtenTokens
+            : undefined,
         inputTokens: Number.isSafeInteger(raw.inputTokens)
           ? raw.inputTokens
           : undefined,

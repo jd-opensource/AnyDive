@@ -83,6 +83,19 @@ public func clockTime() -> Double { now() }
 @_cdecl("anydive_read")
 public func readFrame(_ id: UInt32, _ after: Double, _ x: Int32, _ y: Int32, _ w: Int32, _ h: Int32,
                       _ out: UnsafeMutableRawPointer, _ capacity: Int32) -> Int32 {
+    readImage(id, after, x, y, w, h, out, capacity, false)
+}
+
+// [timestamp:f64, encodeMs:f64, overviewLength:u32, overview JPEG, detail JPEG]
+// Both encodes retain the same CVPixelBuffer, even during a window transition.
+@_cdecl("anydive_pair")
+public func readPair(_ id: UInt32, _ after: Double, _ x: Int32, _ y: Int32, _ w: Int32, _ h: Int32,
+                    _ out: UnsafeMutableRawPointer, _ capacity: Int32) -> Int32 {
+    readImage(id, after, x, y, w, h, out, capacity, true)
+}
+
+private func readImage(_ id: UInt32, _ after: Double, _ x: Int32, _ y: Int32, _ w: Int32, _ h: Int32,
+                      _ out: UnsafeMutableRawPointer, _ capacity: Int32, _ both: Bool) -> Int32 {
     return autoreleasepool {
         let deadline = now() + 180
         while now() < deadline {
@@ -95,16 +108,28 @@ public func readFrame(_ id: UInt32, _ after: Double, _ x: Int32, _ y: Int32, _ w
                 let encodeStart=now()
                 var image = CIImage(cvPixelBuffer: buf)
                 let width = image.extent.width, height = image.extent.height
+                let scale = min(1.0,1440/max(width,height))
+                let overview = image.transformed(by: CGAffineTransform(scaleX:scale,y:scale))
                 if w > 0 && h > 0 {
                     image = image.cropped(to: CGRect(x:width*CGFloat(x)/1000, y:height*CGFloat(1000-y-h)/1000,
                         width:width*CGFloat(w)/1000,height:height*CGFloat(h)/1000).integral)
                 } else {
-                    let scale = min(1.0,1440/max(width,height))
-                    image = image.transformed(by: CGAffineTransform(scaleX:scale,y:scale))
+                    image = overview
                 }
                 guard let data = context.jpegRepresentation(of:image,colorSpace:CGColorSpaceCreateDeviceRGB(),
                   options:[kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: w>0 ? 0.93 : 0.78]),
                   data.count + 16 <= Int(capacity) else { return -2 }
+                if both {
+                    guard let full = context.jpegRepresentation(of:overview,colorSpace:CGColorSpaceCreateDeviceRGB(),
+                          options:[kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.78]),
+                          20 + full.count + data.count <= Int(capacity) else { return -2 }
+                    out.storeBytes(of:pair.0,as:Double.self)
+                    out.storeBytes(of:now()-encodeStart,toByteOffset:8,as:Double.self)
+                    out.storeBytes(of:UInt32(full.count),toByteOffset:16,as:UInt32.self)
+                    full.copyBytes(to:out.advanced(by:20).assumingMemoryBound(to:UInt8.self),count:full.count)
+                    data.copyBytes(to:out.advanced(by:20+full.count).assumingMemoryBound(to:UInt8.self),count:data.count)
+                    return Int32(full.count+data.count)
+                }
                 out.storeBytes(of:pair.0,as:Double.self)
                 out.storeBytes(of:now()-encodeStart,toByteOffset:8,as:Double.self)
                 data.copyBytes(to:out.advanced(by:16).assumingMemoryBound(to:UInt8.self),count:data.count)

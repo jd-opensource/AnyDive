@@ -114,7 +114,60 @@ function write(path, config) {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }
 }
+// Work on a copy so an unsuccessful write cannot change the live profile.
+function withoutKeys(config) {
+  const next = { ...config, autoListen: false, autoVisionProvider: null };
+  for (const slot of require("../providers").credentialSlots) delete next[slot];
+  next.pilotAccounts = list(config).map(
+    ({ encrypted, ...metadata }) => metadata,
+  );
+  return next;
+}
+function hasLegacyKeys(config, storage) {
+  if (!storage.needsMigration) return false;
+  return [
+    ...require("../providers").credentialSlots.map((slot) => config[slot]),
+    ...list(config).map((entry) => entry.encrypted),
+  ].some(
+    (value) =>
+      typeof value === "string" &&
+      value &&
+      storage.needsMigration(Buffer.from(value, "base64")),
+  );
+}
+function migrate(config, storage) {
+  if (!storage.needsMigration) return config;
+  const { credentialSlots, credentialStorage } = require("../providers");
+  let changed = false;
+  function convert(value, store) {
+    if (!value) return value;
+    const bytes = Buffer.from(value, "base64");
+    if (!store.needsMigration(bytes)) return value;
+    const data = store.decryptString(bytes);
+    const fresh = store.encryptString(data);
+    if (store.decryptString(fresh) !== data)
+      throw Error("Could not migrate local storage");
+    changed = true;
+    return fresh.toString("base64");
+  }
+  const next = { ...config };
+  next.pilotAccounts = list(config).map((entry) =>
+    entry.encrypted
+      ? {
+          ...entry,
+          encrypted: convert(entry.encrypted, storage),
+        }
+      : entry,
+  );
+  for (const slot of credentialSlots)
+    if (config[slot])
+      next[slot] = convert(config[slot], credentialStorage(storage, slot));
+  return changed ? next : config;
+}
 module.exports = {
+  withoutKeys,
+  migrate,
+  hasLegacyKeys,
   vision,
   voice,
   currentVoice,

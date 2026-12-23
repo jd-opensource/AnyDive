@@ -1,3 +1,5 @@
+const { randomUUID } = require("node:crypto");
+const { retryAfter } = require("./recovery");
 const WebSocket = require("ws");
 const questions = require("../questions");
 const { tool, desktopFunction } = require("./dsl");
@@ -19,6 +21,7 @@ class Transport {
     if (typeof key !== "string" || !key.trim())
       throw Error("No OpenAI API key loaded. Connection not started.");
     this.key = key;
+    this.cacheKey = randomUUID();
     this.Socket = Socket;
     this.request = request;
     this.grammar = process.env.ANYDIVE_DSL_GRAMMAR === "lark";
@@ -29,7 +32,33 @@ class Transport {
     this.ws = null;
     this.opening = null;
     this.previous = null;
+    this.chain = null;
     if (ws && ws.readyState < 2) ws.terminate();
+  }
+  async summarize(model, instructions, input, signal) {
+    // An independent one-shot request cannot advance the interactive chain.
+    const res = await this.request(url, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: { ...auth(this.key), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        instructions,
+        input,
+        store: false,
+        max_output_tokens: 1600,
+      }),
+    });
+    if (!res.ok) throw Error("Summary unavailable");
+    const r = await res.json();
+    if (r.status !== "completed") throw Error("Incomplete summary");
+    return {
+      text: r.output
+        .find((o) => o.type === "message")
+        ?.content.find((c) => c.type === "output_text")?.text,
+      tokens: r.usage?.total_tokens,
+    };
   }
   warm() {
     if (this.http || this.opening || this.ws?.readyState === 1) return;
@@ -37,6 +66,12 @@ class Transport {
   }
   async connect(signal) {
     signal.throwIfAborted();
+    if (
+      this.ws?.readyState === 1 &&
+      (this.authKey !== this.key ||
+        performance.now() - this.openedAt >= 55 * 60000)
+    )
+      this.close();
     if (this.ws?.readyState === 1) return;
     if (this.opening) return this.opening;
     this.close();
@@ -48,6 +83,8 @@ class Transport {
     }
   }
   async open(signal) {
+    this.openedAt = performance.now();
+    this.authKey = this.key;
     const ws = (this.ws = new this.Socket(url.replace("https:", "wss:"), {
       headers: auth(this.key),
       handshakeTimeout: 5000,
@@ -91,6 +128,7 @@ class Transport {
         first = false,
         partial = "";
       function message(data) {
+        times.received?.();
         let e;
         try {
           e = JSON.parse(data.toString());
@@ -168,8 +206,10 @@ class Transport {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(90000)]);
     for (let i = 0; i < 4; i++) {
       timeout.throwIfAborted();
+      times.attempts = (times.attempts || 0) + 1;
       const options = {
         ...base,
+        ...(times.taskId && { prompt_cache_key: this.cacheKey }),
         tools: [
           this.wrapped
             ? { type: "function", ...desktopFunction }
@@ -193,7 +233,27 @@ class Transport {
           timeout.throwIfAborted();
           times.connect = performance.now() - start;
           times.transport = "WS";
-          const batch = this.previous
+          // Only a matching next tool result on the same task/configuration
+          // can extend this response. Old screenshots are never saved for comparison.
+          const signature = JSON.stringify([
+            options,
+            times.taskId,
+            times.revision,
+            times.displayRevision,
+            times.screen,
+          ]);
+          const valid =
+            this.previous &&
+            this.chain?.signature === signature &&
+            input.length &&
+            (!times.taskId ||
+              (this.chain.call && this.chain.call === input[0]?.call_id));
+          times.chain = valid
+            ? "delta"
+            : this.previous
+              ? "changed"
+              : (times.chain ?? "checkpoint");
+          const batch = valid
             ? { previous_response_id: this.previous, input }
             : { input: checkpoint() };
           result = await this.exchange(
@@ -203,9 +263,15 @@ class Transport {
             status,
             stream,
           );
+          timeout.throwIfAborted();
           this.previous = result.id;
+          this.chain = {
+            signature,
+            call: result.output?.find((o) => o.call_id)?.call_id,
+          };
         } else {
           times.transport = "HTTPS";
+          times.chain = "http";
           const body = JSON.stringify({ ...options, input: checkpoint() });
           times.bytes = Buffer.byteLength(body);
           const r = await this.request(url, {
@@ -216,6 +282,12 @@ class Transport {
             signal: timeout,
           });
           times.headers = performance.now() - start;
+          times.received?.();
+          if (r.status === 429 || r.status >= 500)
+            throw Object.assign(rejected(r.status), {
+              status: r.status,
+              retryMs: retryAfter(r.headers?.get?.("retry-after")),
+            });
           const json = await r.json();
           if (!r.ok) throw rejected(r.status, json?.error?.param);
           result = json;
@@ -250,8 +322,10 @@ class Transport {
         if (
           e.code === "previous_response_not_found" ||
           e.param === "previous_response_id"
-        )
+        ) {
+          times.chain = "expired";
           continue;
+        }
         if (
           this.http ||
           (e.code &&
@@ -260,6 +334,7 @@ class Transport {
             ))
         )
           throw e;
+        // A fallback should not inherit a stale response or websocket.
         this.http = true;
       }
     }

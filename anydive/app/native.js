@@ -111,7 +111,11 @@ function quartz() {
   }
   return {
     requestScreen: () => lib.func("bool CGRequestScreenCaptureAccess(void)")(),
+    // Observe HID independently from our session-level key events. Never
+    // mask a real key merely because our own shortcut just finished.
     typing: () => idle(1, 10) < 0.032,
+    keyCount: () => count(1, 10),
+    keyAgeMs: () => Math.round(idle(1, 10) * 1000),
     // HID left/right button downs persist across polling gaps. Our generated
     // pointer events enter downstream at the session tap.
     clickCount: () => count(1, 1) + count(1, 3),
@@ -134,7 +138,7 @@ function quartz() {
     key(code, down, mask, pid) {
       const e = keyboard(null, code, down);
       flags(e, mask);
-      emit(e, pid);
+      emit(e, pid, sessionTap);
     },
     type(value) {
       for (const chunk of value.match(/.{1,12}/gsu) || []) {
@@ -142,7 +146,7 @@ function quartz() {
           const e = keyboard(null, 0, down);
           flags(e, 0);
           unicode(e, chunk.length, Buffer.from(chunk, "utf16le"));
-          emit(e);
+          emit(e, undefined, sessionTap);
         }
       }
     },

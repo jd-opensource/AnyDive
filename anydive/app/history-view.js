@@ -43,6 +43,72 @@ async function showControlHistory(operation) {
     toggle.disabled = clear.disabled = true;
     const data = await anydive.invoke("history", operation);
     if (page !== "History") return;
+    const memory = data.memory;
+    if (memory) {
+      const panel = $("memoryPanel"),
+        minutes = $("memoryMinutes"),
+        summary = $("memorySummary"),
+        restore = $("memoryRestore");
+      panel.hidden = false;
+      panel.ontoggle = () => resizeBar();
+      $("memoryLabel").textContent = word("对话记忆", "Conversation memory");
+      $("memoryCount").textContent =
+        (memory.count ?? 0) + "/30 · " + memory.minutes + word(" 分钟", " min");
+      $("minutesLabel").textContent = word(
+        "空闲保留时间",
+        "Remember while idle",
+      );
+      $("summaryLabel").textContent = word(
+        "智能记忆与摘要",
+        "Working memory & summaries",
+      );
+      $("restoreLabel").textContent = word(
+        "重启后恢复最近会话",
+        "Restore recent chat on restart",
+      );
+      minutes.value = String(memory.minutes);
+      summary.checked = memory.summarize;
+      restore.checked = memory.restore;
+      minutes.disabled = summary.disabled = false;
+      restore.disabled = !data.enabled || !data.durable;
+      $("memoryInfo").textContent = join([
+        word(
+          "空闲 90 秒后断开连接。开启后，每轮结束可单独请求当前模型整理脱敏文本，提取指代、约束和历史摘要，可能产生额外用量。",
+          "Idle connections close after 90 seconds. When enabled, separate requests to this model process redacted text after turns for references and summaries. Extra usage may apply.",
+        ),
+        word(
+          "恢复仅使用本机加密快照，不自动操作。",
+          "Restore uses an encrypted local snapshot. Actions never run on startup.",
+        ),
+        restore.disabled &&
+          word(
+            "恢复需要启用本机加密记录。",
+            "Restore requires encrypted history.",
+          ),
+        memory.unavailable &&
+          word(
+            "会话存储不可用，仅使用内存。",
+            "Storage unavailable. Using memory only.",
+          ),
+        memory.referenceCalls > 0 &&
+          word("指代整理 ", "Reference updates ") + memory.referenceCalls,
+        memory.calls > 0 &&
+          word("记忆用量 ", "Memory usage ") + memory.tokens + " tokens",
+      ]);
+      minutes.onchange =
+        summary.onchange =
+        restore.onchange =
+          () => {
+            minutes.disabled = summary.disabled = restore.disabled = true;
+            showControlHistory({
+              memory: {
+                minutes: Number(minutes.value),
+                summarize: summary.checked,
+                restore: restore.checked,
+              },
+            });
+          };
+    }
     $("historyTitle").textContent =
       word("控制记录", "Pilot history") + "  " + data.rows.length;
     $("historyNote").textContent = join([
@@ -80,7 +146,7 @@ async function showControlHistory(operation) {
       ? word("暂停记录", "Pause logging")
       : word("恢复记录", "Resume logging");
     toggle.onclick = () => showControlHistory(!data.enabled);
-    clear.textContent = word("清空历史缓存", "Clear history & cache");
+    clear.textContent = word("清空记忆与缓存", "Clear memory & cache");
     clear.setAttribute("aria-controls", "cachePanel");
     clear.setAttribute("aria-expanded", "false");
     const hide = () => {
@@ -133,7 +199,12 @@ async function showControlHistory(operation) {
       const box = add(rows, "details"),
         title = add(box, "summary");
       const tokens = row.events.reduce((n, e) => n + e.tokens, 0);
-      const inklingTurns = row.events.filter((e) => e.inklingMode);
+      const inklingTurns = row.events.filter((e) => e.inklingMode || e.timing);
+      const cacheCounts = inklingTurns.filter(
+        (e) => e.cachedTokens != null && e.inputTokens != null,
+      );
+      const reads = cacheCounts.reduce((sum, e) => sum + e.cachedTokens, 0);
+      const input = cacheCounts.reduce((sum, e) => sum + e.inputTokens, 0);
       const reported = inklingTurns.filter((e) => e.reasoningTokens != null);
       const reasoning = reported.reduce((sum, e) => sum + e.reasoningTokens, 0);
       const partial = row.truncated || reported.length < inklingTurns.length;
@@ -162,7 +233,7 @@ async function showControlHistory(operation) {
         join([
           row.model,
           row.elapsed != null && elapsed(row.elapsed),
-          row.events.some((e) => e.inklingMode && !e.tokens) &&
+          row.events.some((e) => (e.inklingMode || e.timing) && !e.tokens) &&
             word("部分用量未知", "Partial usage"),
           count ? count + word(" 步", count === 1 ? " step" : " steps") : "",
           tokens
@@ -170,6 +241,10 @@ async function showControlHistory(operation) {
               tokens +
               " tokens"
             : "",
+          input > 0 &&
+            word("已报告缓存命中 ", "Reported cache hits ") +
+              Math.round((100 * reads) / input) +
+              "%",
           reported.length > 0 &&
             (partial
               ? word("已知推理 ", "Reported reasoning ")
@@ -178,6 +253,21 @@ async function showControlHistory(operation) {
         "historyMeta",
       );
       const body = add(box, "div", "", "historyBody");
+      if (
+        row.resumable &&
+        data.enabled &&
+        ["paused", "failed", "interrupted", "unverified", "rejected"].includes(
+          row.state,
+        )
+      )
+        add(
+          body,
+          "p",
+          word(
+            "用相同的视觉模型，在控制模式输入“恢复上次任务”。将重新看屏，不会自动重放动作。",
+            "In Control with the same vision connection, type “resume last task”. Pilot checks a fresh screen without replaying old actions.",
+          ),
+        );
       if (row.input.length > 26) add(body, "p", row.input);
       if (row.voiceModel) add(body, "small", row.voiceModel);
       if (row.voice) {
@@ -220,16 +310,86 @@ async function showControlHistory(operation) {
             e.inklingMode === "fallback" &&
               word("非流式重试", "Non-streaming retry"),
             e.tokens && (e.estimated ? "≈" : "") + e.tokens + " tokens",
-            e.inklingMode && !e.tokens && word("用量未知", "Usage unavailable"),
+            (e.inklingMode || e.timing) &&
+              !e.tokens &&
+              word("用量未知", "Usage unavailable"),
             e.inputTokens != null && word("输入 ", "In ") + e.inputTokens,
             e.outputTokens != null && word("输出 ", "Out ") + e.outputTokens,
-            e.inklingMode &&
+            e.cachedTokens != null &&
+              word("缓存读取 ", "Cache read ") + e.cachedTokens,
+            e.writtenTokens != null &&
+              word("缓存写入 ", "Cache write ") + e.writtenTokens,
+            (e.inklingMode || e.timing) &&
               (e.reasoningTokens != null
                 ? word("其中推理 ", "Of which reasoning ") + e.reasoningTokens
                 : word("推理用量未知", "Reasoning unavailable")),
           ]),
           e.state,
         );
+        if (e.timing) {
+          const t = e.timing;
+          const duration = (key, cn, en) =>
+            t[key] != null && word(cn, en) + " " + elapsed(t[key]);
+          const chain = {
+            delta: word("增量续接", "Delta"),
+            checkpoint: word("完整上下文", "Checkpoint"),
+            periodic: word("定期重建", "Periodic rebuild"),
+            changed: word("上下文变化", "Context changed"),
+            expired: word("续接失效", "Chain expired"),
+            http: word("HTTP 重建", "HTTP rebuild"),
+          };
+          const lines = [
+            [
+              t.revision && "v" + t.revision,
+              t.round && word("轮次 ", "Round ") + t.round,
+              t.attempt && word("尝试 ", "Attempt ") + t.attempt,
+              t.transport,
+              chain[t.chain],
+              t.attempts > 1 &&
+                word("传输次数 ", "Transmissions ") + t.attempts,
+              t.bytes && Math.ceil(t.bytes / 1024) + " KiB",
+              duration("retryMs", "退避", "Backoff"),
+            ],
+            [
+              duration("capture", "取帧", "Capture"),
+              duration("encode", "含编码", "incl. encoding"),
+              duration("settle", "含转场", "incl. settling"),
+              duration("firstPacket", "首包", "First packet"),
+              duration("firstCommand", "首条命令", "First command"),
+              duration("modelMs", "模型往返", "Model"),
+              duration("execution", "执行", "Execution"),
+              duration("overlap", "并行重叠", "Overlap"),
+            ],
+            [
+              duration("firstInput", "首个输入", "First input"),
+              duration("firstEffect", "首个非移动输入", "First non-move"),
+              duration("keyAgeMs", "距键盘事件", "Keyboard event age"),
+              duration("sinceAutoKeyMs", "距自动按键", "Since automated key"),
+              t.dispatch === "unknown" &&
+                word("输入效果未知", "Effect uncertain"),
+              t.dispatch === "sent" &&
+                word("动作已下发，效果待核实", "Dispatched, effect unverified"),
+            ],
+            [
+              t.afterFrame && word("对比帧 #", "Compared to #") + t.afterFrame,
+              t.changeScore != null &&
+                word("灰度差 ", "Difference ") + t.changeScore,
+              t.screenChanged != null &&
+                (t.screenChanged
+                  ? word("画面变化", "Screen changed")
+                  : word("变化较小", "Little change")),
+              t.repeatedCycles &&
+                word("重复操作序列 ×", "Repeated sequences ×") +
+                  t.repeatedCycles,
+              t.similarClicks &&
+                word("相近点击 ×", "Nearby clicks ×") + t.similarClicks,
+              t.overlappingCrops &&
+                word("重叠放大 ×", "Overlapping crops ×") + t.overlappingCrops,
+            ],
+          ];
+          for (const line of lines.map(join))
+            if (line) add(part, "div", line, "historyMeta");
+        }
         if (e.commands) add(part, "pre", e.commands);
         if (e.partial)
           add(

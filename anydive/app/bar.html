@@ -165,6 +165,27 @@
             <button type="button" id="clearHistory"></button>
           </div>
           <p id="historyNote"></p>
+          <details id="memoryPanel" hidden>
+            <summary>
+              <span id="memoryLabel"></span><span id="memoryCount"></span>
+            </summary>
+            <label for="memoryMinutes"
+              ><span id="minutesLabel"></span>
+              <select id="memoryMinutes">
+                <option value="30">30 min</option>
+                <option value="60">60 min</option>
+              </select>
+            </label>
+            <label
+              ><span id="summaryLabel"></span
+              ><input type="checkbox" id="memorySummary"
+            /></label>
+            <label
+              ><span id="restoreLabel"></span
+              ><input type="checkbox" id="memoryRestore"
+            /></label>
+            <p id="memoryInfo"></p>
+          </details>
           <div id="cachePanel" hidden>
             <strong id="cacheTitle"></strong>
             <p id="cacheInfo"></p>
@@ -533,6 +554,21 @@
           </div>
           <p id="notice"></p>
           <p id="fallback" hidden></p>
+          <div id="localKeys" hidden>
+            <div class="row">
+              <strong id="localKeysTitle"></strong>
+              <button
+                type="button"
+                id="forgetAllKeys"
+                aria-describedby="localKeysNote"
+              ></button>
+            </div>
+            <p id="localKeysNote" role="status"></p>
+            <div class="row" id="confirmKeyRemoval" hidden>
+              <button type="button" id="keepKeys"></button>
+              <button type="button" id="removeAllKeys"></button>
+            </div>
+          </div>
         </section>
         <section id="permissionPage" hidden>
           <p id="intro">

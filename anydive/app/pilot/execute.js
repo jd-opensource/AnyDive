@@ -90,6 +90,16 @@ async function execute(steps, ctx, signal, receipt) {
       ms -= n;
     }
   }
+  function dispatched(motion = false) {
+    if (!ctx.visualTiming) return;
+    const now = performance.now();
+    ctx.visualTiming.firstInputAt ??= now;
+    if (!motion) ctx.visualTiming.firstEffectAt ??= now;
+  }
+  function keySent() {
+    if (ctx.visualTiming) ctx.visualTiming.lastAutoKey = performance.now();
+    dispatched();
+  }
   async function move(s, smooth) {
     const from = last,
       to = location(s, last, bounds);
@@ -112,6 +122,7 @@ async function execute(steps, ctx, signal, receipt) {
         await settleWindowsMove(error, driver, signal, check);
       }
       last = next;
+      dispatched(true);
       if (ctx.postedMoves) postedFrom = previous;
       await delay(ms ? ms / frames : 8, null, { signal });
     }
@@ -144,6 +155,7 @@ async function execute(steps, ctx, signal, receipt) {
           await check();
         }
       }
+
       if (marks.includes(s.action))
         mark({ ...s, endpoints: s.action === "line" });
       else
@@ -160,6 +172,7 @@ async function execute(steps, ctx, signal, receipt) {
               await check(true);
               down = true;
               driver.mouseButton(last, true);
+              dispatched();
             }
             await move(s, true);
             await check();
@@ -184,11 +197,17 @@ async function execute(steps, ctx, signal, receipt) {
             if (ctx.beforePointer?.(last)) await wait(35);
             await check(true);
             ctx.verifyClick?.();
+            if (ctx.visualTiming)
+              receipt.clickPoint = [
+                Math.round(((last.x - bounds.x) * 1000) / bounds.width),
+                Math.round(((last.y - bounds.y) * 1000) / bounds.height),
+              ];
             driver.click(
               last,
               s.action === "right" ? "right" : "left",
               s.action === "double" ? 2 : 1,
             );
+            dispatched();
             break;
           case "down":
           case "up":
@@ -198,13 +217,16 @@ async function execute(steps, ctx, signal, receipt) {
             await check(s.action === "down");
             down = s.action === "down";
             driver.mouseButton(last, down);
+            dispatched();
             break;
           case "keydown":
             held.add(s.text);
             driver.modifier(s.text, true);
+            keySent();
             break;
           case "keyup":
             driver.modifier(s.text, false);
+            keySent();
             held.delete(s.text);
             break;
           case "release":
@@ -216,10 +238,12 @@ async function execute(steps, ctx, signal, receipt) {
             if (ctx.beforePointer?.(last)) await wait(35);
             await check(true);
             driver.scroll(s.dy, s.dx);
+            dispatched();
             break;
           case "press":
           case "hotkey":
             driver.press(s.text);
+            keySent();
             break;
           case "paste":
           case "type": {
@@ -227,6 +251,7 @@ async function execute(steps, ctx, signal, receipt) {
             for (let i = 0; i < chars.length; i += 60) {
               await check();
               driver.type(chars.slice(i, i + 60).join(""));
+              keySent();
               receipt.partialCharacters = Math.min(i + 60, chars.length);
               await delay(36, null, { signal });
             }

@@ -16,7 +16,7 @@ function parse(text) {
 const object = (value) =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-async function* events(body, signal) {
+async function* events(body, signal, onBytes) {
   if (!body?.getReader) invalid();
   const reader = body.getReader();
   const cancel = () => reader.cancel().catch(() => {});
@@ -32,6 +32,7 @@ async function* events(body, signal) {
       const { done, value } = await reader.read();
       signal?.throwIfAborted();
       if (done) break;
+      if (value.byteLength) onBytes?.();
       size += value.byteLength;
       if (size > maxBytes) throw Error("The model response was too large.");
       let text = decoder.decode(value, { stream: true });
@@ -93,6 +94,7 @@ async function readMessage(
   onUsage,
   onToolDelta,
   normalizeChunk,
+  onBytes,
 ) {
   const type = response.headers?.get?.("content-type") ?? "";
   if (!/^\s*text\/event-stream\s*(?:;|$)/i.test(type)) {
@@ -133,7 +135,7 @@ async function readMessage(
   let call,
     generation,
     finished = false;
-  for await (const raw of events(response.body, signal)) {
+  for await (const raw of events(response.body, signal, onBytes)) {
     signal?.throwIfAborted();
     const chunk = normalizeChunk ? normalizeChunk(raw) : raw;
     if (chunk?.error != null || chunk?.type === "error")

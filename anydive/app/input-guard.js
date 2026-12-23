@@ -172,9 +172,16 @@ function watchClicks(driver) {
   };
 }
 
+const keyboardPause = "Paused · Keyboard input detected";
+function watchKeyboard(driver) {
+  if (!driver?.keyCount) return;
+  const initial = driver.keyCount();
+  return () => driver.keyCount() !== initial && keyboardPause;
+}
+
 function inputReason(driver, focused) {
   if (driver.physicalClick?.()) return clickPause;
-  if (driver.typing()) return "Paused · Keyboard input detected";
+  if (driver.typing()) return keyboardPause;
   if (focused) return "Paused · Input bar focused";
 }
 
@@ -334,6 +341,8 @@ module.exports = {
   WindowsInputError,
   WindowsPointerStalled,
   settleWindowsMove,
+  watchKeyboard,
+  keyboardPause,
   Reobserve,
   Takeover,
   inputReason,
