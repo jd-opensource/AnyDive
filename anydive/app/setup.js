@@ -13,7 +13,7 @@ const names = {
 };
 const descriptions = {
   deepseek:
-    "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The key stays in memory until you switch providers or quit.",
+    "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The API key is encrypted on this computer and sent only to the saved DeepSeek API URL.",
   chatgpt:
     "Uses your Codex sign-in and ChatGPT plan limits. Selected screen images and voice clips go to ChatGPT.",
   api: "OpenAI bills Realtime separately from ChatGPT. While listening, audio streams to OpenAI along with selected screen images.",
@@ -301,7 +301,9 @@ const thinkingKey = () =>
   JSON.stringify([
     visionHost(),
     pilotID(),
-    visionHost() === "compatible" ? $("visionBase").value.trim() : "",
+    ["compatible", "direct"].includes(visionHost())
+      ? $("visionBase").value.trim()
+      : "",
   ]);
 function selectedEffort() {
   if ($("thinkingControls").hidden) return "auto";
@@ -332,7 +334,9 @@ function renderThinking() {
   const saved =
     old.host === host &&
     old.model === id &&
-    (host !== "compatible" || $("visionBase").value.trim() === old.base)
+    (!["compatible", "direct"].includes(host) ||
+      $("visionBase").value.trim() ===
+        (old.base || prefs.credentials.deepseek.baseUrl))
       ? old.effort
       : undefined;
   const value = thinkingDrafts.get(thinkingKey()) ?? saved ?? rule.initial;
@@ -366,7 +370,10 @@ const visionSelection = () => ({
   effort: selectedEffort(),
   host: visionHost(),
   model: pilotID(),
-  base: $("visionBase").value.trim(),
+  base:
+    visionHost() === "direct"
+      ? normalizeBaseUrl($("visionBase").value)
+      : $("visionBase").value.trim(),
   line: $("gatewayLine").value,
 });
 const customSpeechSelection = () => ({
@@ -588,8 +595,7 @@ function initPilotModels() {
     (zh ? "直连" : "Direct") + " · api.ohmygpt.com";
   $("gatewayLine").value = prefs.gatewayLine;
   $("visionHost").value = prefs.pilotVision.host;
-  $("visionBase").value =
-    prefs.pilotVision.host === "compatible" ? prefs.pilotVision.base : "";
+  restoreVisionBase();
   $("voiceBase").value = prefs.customPilotVoice?.base || "";
   $("voiceManual").value = prefs.customPilotVoice?.model || "";
   $("voiceHost").querySelector('[value="apple"]').textContent = zh
@@ -611,6 +617,25 @@ function initPilotModels() {
   fillVision();
   fillVoice();
 }
+function restoreVisionBase() {
+  const host = visionHost();
+  $("visionBase").value =
+    host === "direct"
+      ? prefs.credentials.deepseek.baseUrl
+      : host === "compatible" && prefs.pilotVision.host === host
+        ? prefs.pilotVision.base || ""
+        : "";
+}
+function directKeyMatchesBase() {
+  try {
+    return (
+      normalizeBaseUrl($("visionBase").value) ===
+      prefs.credentials.deepseek.baseUrl
+    );
+  } catch {
+    return false;
+  }
+}
 function renderPilotModels() {
   renderThinking();
   const zh = uiLanguage.startsWith("zh");
@@ -619,7 +644,15 @@ function renderPilotModels() {
     preset = prefs.pilotPresets[host];
   $("api").hidden = host !== "direct";
   $("pilotKeyRow").hidden = !isOtherVision();
-  $("visionBaseRow").hidden = host !== "compatible";
+  $("visionBaseRow").hidden = !["compatible", "direct"].includes(host);
+  $("visionBaseLabel").textContent =
+    host === "direct"
+      ? zh
+        ? "DeepSeek API 地址"
+        : "DeepSeek API URL"
+      : zh
+        ? "接口地址 · Chat Completions"
+        : "Base URL · Chat Completions";
   $("visionManualRow").hidden = $("visionChoice").value !== "*";
   $("customVoiceFields").hidden = !customSpeech();
   $("voiceCheckRow").hidden = !realtimeSpeech();
@@ -633,9 +666,11 @@ function renderPilotModels() {
       : "Local · Installed only"
     : useGatewayTask()
       ? line
-      : host === "compatible"
-        ? "Chat Completions"
-        : preset.base;
+      : host === "direct"
+        ? $("visionBase").value.trim() || prefs.credentials.deepseek.baseUrl
+        : host === "compatible"
+          ? "Chat Completions"
+          : preset.base;
   $("visionURL").title = $("visionURL").textContent;
   $("voiceModelLabel").textContent = appleSpeech()
     ? zh
@@ -671,16 +706,40 @@ function renderPilotModels() {
     optionalText = zh ? "可选，仅本次有效" : "Optional for this session";
   const same =
     prefs.pilotVision.host === host &&
-    (host !== "compatible" ||
-      $("visionBase").value.trim() === prefs.pilotVision.base);
-  $("pilotKey").placeholder =
-    same && prefs.pilotKeyReady
+    (!["compatible", "direct"].includes(host) ||
+      $("visionBase").value.trim() ===
+        (prefs.pilotVision.base || prefs.credentials.deepseek.baseUrl));
+  const deepseekCredential = prefs.credentials.deepseek;
+  const directMatch = host === "direct" && directKeyMatchesBase();
+  const directReady = directMatch && deepseekCredential.available && !remove;
+  if (host === "direct") {
+    const fromEnv = directMatch && !!deepseekCredential.env;
+    $("key").disabled = fromEnv;
+    $("key").placeholder = fromEnv
+      ? tr("Using {variable}", { variable: deepseekCredential.env })
+      : directReady
+        ? tr("Saved in your key store")
+        : remove
+          ? tr("Key will be removed on save")
+          : "sk-…";
+    $("remove").hidden =
+      !directMatch || !deepseekCredential.saved || fromEnv || remove;
+  }
+  $("pilotKey").placeholder = directReady
+    ? deepseekCredential.env
+      ? `${deepseekCredential.env} is active`
+      : readyText
+    : same && host !== "direct" && prefs.pilotKeyReady
       ? readyText
       : host === "compatible"
         ? optionalText
-        : zh
-          ? "仅本次会话有效"
-          : "For this session";
+        : host === "direct"
+          ? zh
+            ? "输入与此 API 地址对应的密钥，保存后将在本机加密保存"
+            : "Enter the key for this API URL. It will be encrypted on this computer."
+          : zh
+            ? "仅本次会话有效"
+            : "For this session";
   $("pilotKeyRow").firstElementChild.textContent =
     preset.name + (zh ? " 密钥" : " API key");
   $("customPilotKey").placeholder =
@@ -741,12 +800,20 @@ function renderPilotModels() {
       : "Paste key for this session";
 }
 $("visionHost").onchange = () => {
+  restoreVisionBase();
   $("pilotKey").value = "";
   $("key").value = "";
   remove = false;
   if (!needsGateway()) $("gatewaySpeechKey").value = "";
   fillVision();
   refreshVoice();
+};
+$("visionBase").oninput = () => {
+  if (visionHost() === "direct") {
+    $("key").value = "";
+    remove = false;
+  }
+  fillVision();
 };
 $("voiceHost").onchange = () => {
   voiceVersion++;
@@ -1040,8 +1107,6 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     $("remove").hidden = !cred.saved || !!cred.env;
   }
   if (id === "deepseek") {
-    if (cred.saved && !cred.env && !remove)
-      $("key").placeholder = tr("In memory for this session");
     populate([{ id: prefs.defaults.deepseek }]);
     return;
   }
@@ -1347,7 +1412,12 @@ async function desktopPermissions(request = false, saved) {
   else if (page !== "Permissions") tabs("Permissions");
   if (request) await checkAccess(["desktop"]);
 }
-async function openSettings(saved, reconnect = false, permissionsOnly = false) {
+async function openSettings(
+  saved,
+  reconnect = false,
+  permissionsOnly = false,
+  preferredProvider = "",
+) {
   anydive.send("stop", "settings");
   prefs = saved || (await anydive.invoke("settings"));
   tested.clear();
@@ -1394,7 +1464,10 @@ async function openSettings(saved, reconnect = false, permissionsOnly = false) {
       ? "连接方式"
       : "Connection";
   }
-  $("provider").value = prefs.provider;
+  $("provider").value =
+    preferredProvider && prefs.windowsProviders?.includes(preferredProvider)
+      ? preferredProvider
+      : prefs.provider;
   $("localVoice").checked = !!prefs.localVoice;
   $("realtimeSpeech").checked = !!prefs.realtimeSpeech;
   $("speechModel").replaceChildren();
@@ -1550,12 +1623,25 @@ async function save(listen) {
     return;
   const id = selected();
   const cred = prefs.credentials[id];
+  const directKeyMatches =
+    !pilotProfile() || visionHost() !== "direct" || directKeyMatchesBase();
+  if (pilotProfile() && visionHost() === "direct") {
+    try {
+      normalizeBaseUrl($("visionBase").value);
+    } catch (error) {
+      tabs("Connection");
+      warning(tr(error.message));
+      $("visionBase").focus();
+      return;
+    }
+  }
   if (
     id !== "custom" &&
+    !remove &&
     (!pilotProfile() || visionHost() === "direct") &&
     cred &&
-    !cred.env &&
-    !cred.saved &&
+    !(cred.env && directKeyMatches) &&
+    (!(id === "deepseek" ? cred.available : cred.saved) || !directKeyMatches) &&
     !$("key").value.trim()
   ) {
     tabs("Connection");
@@ -1629,7 +1715,13 @@ async function save(listen) {
     prefs = await anydive.invoke("save", {
       provider: id,
       model: modelId(),
-      baseUrl: id === "custom" ? customRoot : undefined,
+      baseUrl:
+        id === "custom"
+          ? customRoot
+          : pilotProfile() && visionHost() === "direct"
+            ? $("visionBase").value.trim()
+            : undefined,
+      requireKey: !pilotProfile() || visionHost() === "direct",
       interfaceLanguage: $("interfaceLanguage").value,
       language: $("language").value,
       speed: $("speed").value,

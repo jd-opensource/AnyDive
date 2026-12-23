@@ -1,7 +1,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { query, DeepSeek } = require("../app/deepseek");
-const { saveConfig } = require("../app/providers");
+const {
+  saveConfig,
+  readKey,
+  safeReadKey,
+  credentials,
+} = require("../app/providers");
 const response = ({
   steps,
   targets = steps.filter((s) => s.action === "open").map((s) => s.text),
@@ -105,23 +110,132 @@ test("named controls can be composed with keyboard and scroll steps", async () =
   ];
   assert.deepEqual((await ask(steps)).steps, steps);
 });
-test("DeepSeek configuration disables auto listening and label sharing and stores no API key", () => {
+test("DeepSeek configuration disables auto listening and stores the key encrypted", () => {
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "keychain",
+    encryptString: (value) => Buffer.from("sealed:" + value),
+    decryptString: (value) => value.toString().slice("sealed:".length),
+  };
   const config = saveConfig(
     {},
     {
       provider: "deepseek",
       model: "deepseek-flash",
+      baseUrl: "https://api.deepseek.com",
       preferences: "",
       key: "dummy-key",
       shareControls: true,
       autoListen: true,
     },
-    {},
+    storage,
     {},
   );
   assert.equal(config.shareControls, false);
   assert.equal(config.autoListen, false);
+  assert.equal(config.deepseekBaseUrl, "https://api.deepseek.com");
   assert(!JSON.stringify(config).includes("dummy-key"));
+  assert.equal(readKey("deepseek", config, storage, {}), "dummy-key");
+});
+
+test("A malformed encrypted DeepSeek key is unavailable without breaking settings reads", () => {
+  const storage = {
+    decryptString() {
+      throw Error("key store unavailable");
+    },
+  };
+  const config = {
+    deepseekBaseUrl: "https://api.deepseek.com",
+    deepseekSecret: "not-valid-ciphertext",
+  };
+  assert.throws(() => readKey("deepseek", config, storage, {}));
+  assert.equal(safeReadKey("deepseek", config, storage, {}), "");
+  assert.equal(
+    safeReadKey("deepseek", config, storage, {
+      DEEPSEEK_API_KEY: "environment-key",
+    }),
+    "environment-key",
+  );
+  assert.equal(credentials(config, {}).deepseek.saved, true);
+});
+
+test("An environment-only DeepSeek credential stays distinct from a saved key", () => {
+  const state = credentials(
+    {},
+    { DEEPSEEK_API_KEY: "environment-key" },
+  ).deepseek;
+  assert.equal(state.saved, false);
+  assert.equal(state.env, "DEEPSEEK_API_KEY");
+});
+
+test("DeepSeek API URL changes clear its bound key and direct API env keys do not cross endpoints", () => {
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "keychain",
+    encryptString: (value) => Buffer.from("sealed:" + value),
+    decryptString: (value) => value.toString().slice("sealed:".length),
+  };
+  const first = saveConfig(
+    {},
+    {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      baseUrl: "https://api.deepseek.com",
+      key: "first-key",
+      preferences: "",
+    },
+    storage,
+    {},
+  );
+  const changed = saveConfig(
+    first,
+    {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      baseUrl: "https://proxy.example.com/v1",
+      requireKey: false,
+      preferences: "",
+    },
+    storage,
+    { DEEPSEEK_API_KEY: "official-key" },
+  );
+  assert.equal(changed.deepseekSecret, undefined);
+  assert.equal(changed.autoListen, false);
+  assert.equal(
+    readKey("deepseek", changed, storage, {
+      DEEPSEEK_API_KEY: "official-key",
+    }),
+    "",
+  );
+  assert.equal(
+    readKey("deepseek", first, storage, {
+      DEEPSEEK_API_KEY: "official-key",
+    }),
+    "official-key",
+  );
+  assert.equal(
+    readKey(
+      "deepseek",
+      { ...first, deepseekBaseUrl: "https://proxy.example.com/v1" },
+      storage,
+      { DEEPSEEK_API_KEY: "official-key" },
+    ),
+    "",
+  );
+  const removed = saveConfig(
+    first,
+    {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      baseUrl: "https://api.deepseek.com",
+      requireKey: false,
+      remove: true,
+      preferences: "",
+    },
+    storage,
+    {},
+  );
+  assert.equal(readKey("deepseek", removed, storage, {}), "");
 });
 test("incomplete declared targets trigger one fresh plan before any action", async () => {
   let requests = 0;

@@ -27,6 +27,10 @@ test("Pilot migrations keep the original host until explicitly changed", () => {
   assert.equal(direct.base, "https://api.ohmygpt.com/v1");
   assert.notEqual(recipient(cdn), recipient(direct));
   assert.equal(currentVision({}).model, "deepseek-flash");
+  assert.equal(
+    currentVision({ deepseekBaseUrl: "https://proxy.example.com/v1" }).base,
+    "https://proxy.example.com/v1",
+  );
   for (const model of gatewayVoices) {
     const voice = speechSession(model, "direct");
     assert.equal(new URL(voice.url).hostname, "api.ohmygpt.com");

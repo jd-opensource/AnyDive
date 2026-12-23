@@ -43,13 +43,15 @@ function output(
   tools,
   streamed = false,
   allowQuestions = false,
+  observations = false,
 ) {
   const invalid = () => {
     throw Error("Invalid response from custom gateway.");
   };
   const calls = message?.tool_calls;
   let text = message?.content,
-    id;
+    id,
+    observation;
   if (calls?.length) {
     const [call] = calls;
     if (
@@ -82,9 +84,18 @@ function output(
     if (
       typeof args?.commands !== "string" ||
       !args.commands.trim() ||
-      Object.keys(args).length !== 1
+      Object.keys(args).some(
+        (name) =>
+          name !== "commands" &&
+          !(
+            observations &&
+            name === "observation" &&
+            typeof args.observation === "string"
+          ),
+      )
     )
       malformed();
+    if (observations) observation = args.observation;
     text = args.commands;
     id = call.id;
   }
@@ -98,6 +109,7 @@ function output(
     type: "custom_tool_call",
     name: "desktop",
     call_id: id || randomUUID(),
+    ...(observation && { observation }),
     ...currentTurn(text),
   };
 }
@@ -157,6 +169,9 @@ class ChatTransport {
     this.key = key;
     this.request = request;
   }
+  enableObservations() {
+    this.observations = require("../../beta/observations");
+  }
   warm() {}
   close() {}
   async send(base, _input, checkpoint, signal, times, status, stream) {
@@ -190,12 +205,24 @@ class ChatTransport {
       request = {
         model: base.model,
         messages: [
-          { role: "system", content: base.instructions + format + rules },
+          {
+            role: "system",
+            content:
+              base.instructions +
+              format +
+              rules +
+              (tools && this.observations
+                ? this.observations.instructions
+                : ""),
+          },
           ...history,
         ],
         ...(tools && {
           tools: [
-            { type: "function", function: desktopFunction },
+            {
+              type: "function",
+              function: this.observations?.schema ?? desktopFunction,
+            },
             ...(base.allowQuestions
               ? [{ type: "function", function: require("../questions").tool }]
               : []),
@@ -252,7 +279,9 @@ class ChatTransport {
       null,
       this.label ?? "custom gateway",
       (value) => (usage = value),
-      toolRequest && stream && this.feed
+      // A reading may arrive after the commands in the same streamed call.
+      // Keep that screen in place until Pilot validates and stores the reading.
+      toolRequest && stream && this.feed && !this.observations
         ? (call) => this.feed(call, stream, times, start, status)
         : undefined,
     );
@@ -267,6 +296,7 @@ class ChatTransport {
           toolRequest,
           stream?.started,
           base.allowQuestions,
+          !!this.observations,
         ),
       ],
       usage: tokenUsage(usage, request, message),

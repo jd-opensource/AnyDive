@@ -6,8 +6,8 @@ const {
   assistedModel,
 } = require("../app/windows/grounding");
 const { planBatch } = require("../app/pilot/dsl");
-test("UIA physical centers round trip on 2K and 4K displays with a negative origin and DPI scaling", () => {
-  for (const width of [2560, 3840]) {
+test("UIA physical centers round trip on 1080p, 2K and 4K displays with a negative origin and DPI scaling", () => {
+  for (const width of [1920, 2560, 3840]) {
     for (const scale of [1, 1.25, 1.5, 2]) {
       const height = (width * 9) / 16;
       const bounds = {
@@ -68,6 +68,9 @@ test("missing, aborted or wrong-window UIA returns no hints", async () => {
     );
   }
   assert(!assistedModel("openai/gpt-6.1-terra"));
+  assert(assistedModel("openai/gpt-6.1-terra", true));
+  assert(assistedModel("gpt-6.1-terra", true));
+  assert(!assistedModel("not-gpt-6.1-terra", true));
   assert(assistedModel("deepseek-v4.1-flash"));
 });
 test("assisted click validates unsafe tails and preserves deletion markers", () => {

@@ -44,6 +44,7 @@ test("a late typed command failure cannot stop its replacement", async (t) => {
     visionKeys: () => ({ clear() {} }),
     availableKey: () => "api",
     readKey: () => "fixture",
+    safeReadKey: () => "fixture",
     modelSettings: () => ({}),
   });
   stub("../app/realtime", Client);

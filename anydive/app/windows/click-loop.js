@@ -2,12 +2,41 @@ const { diffScore } = require("../freefall/change");
 
 // Compare the screens *before* each click. Reusing a button to page through
 // changing content is progress. Returning to the same two screens can be a loop.
+function contentChanged(a, b) {
+  const left = a.view,
+    right = b.view;
+  if (left.length !== 96 * 60 || right.length !== left.length) return false;
+  // A new page number or heading barely affects the whole-screen mean.
+  // Require a cluster of changes outside the button's hover/focus area.
+  const x = Math.round((a.x * 96) / 1000);
+  const y = Math.round((a.y * 60) / 1000);
+  for (let top = 0; top < 60; top += 4) {
+    for (let col = 0; col < 96; col += 6) {
+      if (Math.abs(col + 3 - x) < 14 && Math.abs(top + 2 - y) < 6) continue;
+      let changed = 0,
+        delta = 0;
+      for (let row = top; row < top + 4; row++) {
+        for (let j = col; j < col + 6; j++) {
+          const i = row * 96 + j;
+          const d = Math.abs(left[i] - right[i]);
+          if (d >= 12) {
+            changed++;
+            delta += d;
+          }
+        }
+      }
+      if (changed >= 4 && delta >= 95) return true;
+    }
+  }
+  return false;
+}
 function clickLoop(sample) {
   const recent = [];
   let checked;
   const near = (a, b) =>
     a && b && Math.abs(a.x - b.x) <= 12 && Math.abs(a.y - b.y) <= 10;
-  const same = (a, b) => near(a, b) && diffScore(a.view, b.view) < 1.5;
+  const same = (a, b) =>
+    near(a, b) && diffScore(a.view, b.view) < 1.5 && !contentChanged(a, b);
   return (steps, frame) => {
     const actions = steps.filter(
       (s) => !["observe", "inspect", "sleep", "wait"].includes(s.action),

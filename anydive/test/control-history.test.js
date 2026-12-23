@@ -40,6 +40,39 @@ test("beta checkpoints mask literal input and credentials and honor history opt-
   assert.deepEqual(row.events[0].diagnostics.view, diagnostics.view);
   h.clear();
 });
+test("Beta traces retain bounded passive screen progress without arbitrary fields", async (t) => {
+  const h = new ControlHistory(fixture(t).file, fake, true, { beta: true });
+  await h.ready;
+  const row = h.start("Read the page", "fixture");
+  h.event(row, {
+    state: "executed",
+    frame: 3,
+    screenProgress: {
+      afterFrame: 3,
+      lastPassiveActionDurationMs: 1200,
+      comparisonIntervalMs: 2500,
+      consecutiveNoObviousChange: 2,
+      totalPassiveActionDurationMs: 2400,
+      totalLowDifferenceComparisonIntervalMs: 5000,
+      meanPixelDifference: 0.4,
+      noObviousChange: true,
+      unexpected: "not retained",
+    },
+  });
+  assert.deepEqual(row.events[0].screenProgress, {
+    afterFrame: 3,
+    lastPassiveActionDurationMs: 1200,
+    comparisonIntervalMs: 2500,
+    consecutiveNoObviousChange: 2,
+    totalPassiveActionDurationMs: 2400,
+    totalLowDifferenceComparisonIntervalMs: 5000,
+    meanPixelDifference: 0.4,
+    noObviousChange: true,
+    measurement: "96x60 grayscale thumbnail comparison",
+  });
+  assert.doesNotMatch(JSON.stringify(row.events[0]), /unexpected|not retained/);
+  h.clear();
+});
 test("History persists bounded, redacted rows and handles interrupted runs", async (t) => {
   const h = fixture(t);
   await h.ready;
@@ -83,6 +116,41 @@ test("History persists bounded, redacted rows and handles interrupted runs", asy
   copy.clear();
   assert(!fs.existsSync(h.file));
 });
+test("Beta preserves first-frame evidence and long histories across a restart", async (t) => {
+  const temp = fixture(t);
+  await temp.ready;
+  const h = new ControlHistory(temp.file, fake, true, { beta: true });
+  await h.ready;
+  for (const [history, limit] of [
+    [temp, 80],
+    [h, 512],
+  ]) {
+    const row = history.start("Read the catalog", "fixture");
+    for (let frame = 1; frame <= 265; frame++) {
+      history.event(row, {
+        frame,
+        state: "request",
+        diagnostics: { view: { frame } },
+      });
+      history.event(row, { frame, state: "executed", completed: 1 });
+      if (frame === 207 && history === h) assert.equal(row.events.length, 414);
+    }
+    assert.equal(row.events.length, limit);
+    assert.equal(row.events.at(-1).frame, 265);
+    assert.equal(row.events[0].frame, history === h ? 1 : 226);
+    assert.equal(row.truncated, true);
+  }
+  temp.clear();
+  await h.flush();
+  const copy = new ControlHistory(h.file, fake, true, { beta: true });
+  await copy.ready;
+  assert.equal(copy.rows[0].events.length, 512);
+  assert.equal(copy.rows[0].events[1].frame, 1);
+  assert.equal(copy.rows[0].events[2].frame, 11);
+  assert(copy.rows[0].preservedStart);
+  copy.clear();
+});
+
 test("No plaintext fallback, no writes while paused", async (t) => {
   const h = fixture(t, { isAsyncEncryptionAvailable: async () => false });
   await h.ready;

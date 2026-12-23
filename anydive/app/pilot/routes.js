@@ -73,8 +73,8 @@ function resolveVision(
   const root =
     host === "gateway"
       ? gatewayLine(line)
-      : host === "compatible"
-        ? normalizeBaseUrl(base)
+      : host === "compatible" || host === "direct"
+        ? normalizeBaseUrl(base || p.base)
         : p.base;
   if (
     !catalog &&
@@ -96,9 +96,17 @@ function currentVision(c) {
         host: "gateway",
         model: c.deepseekGatewayModel || presets.gateway.models[0],
       }
-    : { host: "direct", model: "deepseek-flash" };
+    : {
+        host: "direct",
+        model: "deepseek-flash",
+        base: c.deepseekBaseUrl || presets.direct.base,
+      };
   return resolveVision({
     ...(c.pilotVision || fallback),
+    ...(c.deepseekBaseUrl &&
+      (c.pilotVision?.host === "direct" || !c.pilotVision) && {
+        base: c.deepseekBaseUrl,
+      }),
     line: c.gatewayLine || "cdn",
   });
 }
@@ -106,7 +114,12 @@ function sameEndpoint(a, b) {
   return a.host === b.host && a.base === b.base;
 }
 function recipient(r) {
-  if (r.host === "direct" && r.model === "deepseek-flash") return "DeepSeek";
+  if (
+    r.host === "direct" &&
+    r.base === presets.direct.base &&
+    r.model === "deepseek-flash"
+  )
+    return "DeepSeek";
   if (r.host === "gateway" && r.base === lines.cdn) {
     if (r.model === "openai/gpt-6.1-terra") return "GPT Terra · OhMyGPT";
     if (r.model === presets.gateway.models[0])

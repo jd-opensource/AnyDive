@@ -25,6 +25,12 @@ const inside = (point, b) =>
   point.y >= b.y &&
   point.x < b.x + b.width &&
   point.y < b.y + b.height;
+function normalizedLocation(point, bounds) {
+  return {
+    x: Math.round((1000 * (point.x - bounds.x)) / bounds.width),
+    y: Math.round((1000 * (point.y - bounds.y)) / bounds.height),
+  };
+}
 function location(s, p, b) {
   const axis = (key, size) =>
     s.relative
@@ -169,6 +175,12 @@ async function execute(steps, ctx, signal, receipt) {
             if (s.x !== undefined) await move(s, !!ctx.smoothClicks);
             if (!inside(last, bounds))
               throw Error("Move to the selected display first.");
+            if (ctx.recheckCenter && !s.relative) {
+              await ctx.recheckCenter(
+                s.x === undefined ? normalizedLocation(last, bounds) : s,
+              );
+              await check();
+            }
             if (ctx.beforePointer?.(last)) await wait(35);
             await check(true);
             ctx.verifyClick?.();

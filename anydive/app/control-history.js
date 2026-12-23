@@ -21,7 +21,8 @@ function commands(value, key) {
   );
 }
 class ControlHistory {
-  constructor(file, storage, enabled = true) {
+  constructor(file, storage, enabled = true, { beta = false } = {}) {
+    this.beta = beta;
     this.file = file;
     this.storage = storage;
     this.enabled = enabled;
@@ -68,11 +69,17 @@ class ControlHistory {
     this.timer = null;
     if (!this.durable || !this.rows.length) return;
     try {
-      while (
-        this.rows.length > 1 &&
-        Buffer.byteLength(JSON.stringify(this.rows)) > 2 * 1024 * 1024
-      )
-        this.rows.pop();
+      // Measure each row only once. Beta has two events per frame and
+      // additional geometry. Favor the current task over older sessions.
+      const max = (this.beta ? 8 : 2) * 1024 * 1024;
+      let used = 2;
+      for (let i = 0; i < this.rows.length; i++) {
+        used += Buffer.byteLength(JSON.stringify(this.rows[i])) + (i ? 1 : 0);
+        if (i && used > max) {
+          this.rows.length = i;
+          break;
+        }
+      }
       const version = ++this.version;
       const blob = await this.storage.encryptStringAsync(
         JSON.stringify(this.rows),
@@ -154,8 +161,12 @@ class ControlHistory {
     const last = row.events.at(-1);
     if (last?.state === "running" && last.frame === e.frame) row.events.pop();
     row.events.push(e);
-    if (row.events.length > 80) {
-      row.events.shift();
+    if (row.events.length > (this.beta ? 512 : 80)) {
+      // Preserve the first request and its outcome for first-frame diagnosis.
+      if (this.beta) {
+        row.events.splice(2, 1);
+        row.preservedStart = true;
+      } else row.events.shift();
       row.truncated = true;
     }
     this.changed();

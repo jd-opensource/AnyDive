@@ -48,8 +48,26 @@ module.exports = async ({
   const entries = require("@electron/asar")
     .listPackage(join(root, "app.asar"))
     .map((s) => s.replaceAll("\\", "/"));
+  const beta =
+    electronPlatformName === "win32" &&
+    packager.config.extraMetadata?.localWindowsBeta === true;
+  const labFiles = [
+    "/beta",
+    "/beta/lab.js",
+    "/beta/cases.js",
+    "/beta/profile.js",
+    "/beta/observations.js",
+    "/beta/panel.js",
+    "/beta/panel.css",
+    "/beta/icon-detail.js",
+    "/beta/icon-regions.js",
+  ];
+  if (beta && !labFiles.every((file) => entries.includes(file)))
+    throw Error("Incomplete local Windows beta");
   const extra = entries.find(
-    (s) => !/^\/(app|assets|node_modules|package\.json)(\/|$)/.test(s),
+    (s) =>
+      !(beta && labFiles.includes(s)) &&
+      !/^\/(app|assets|node_modules|package\.json)(\/|$)/.test(s),
   );
   if (extra || !entries.includes("/app/main.js"))
     throw Error(
@@ -104,7 +122,8 @@ module.exports = async ({
   }
   if (electronPlatformName === "linux") return;
   if (electronPlatformName === "win32") {
-    require("./build-control-hints")(root);
+    if (existsSync(join(root, "ControlHints.exe")))
+      throw Error("Unexpected UI Automation helper in Windows package.");
     if (
       entries.some((s) =>
         /\/(?:preferences\.json|model-profile\.bin|\.env(?:\..*)?|[^/]+\.(?:key|pem|pfx|p12|log))$/i.test(
@@ -130,6 +149,7 @@ module.exports = async ({
       "click-loop.js",
       "grounding.js",
       "visual.js",
+      "visual-centers.js",
       "narration.js",
       "scope.js",
       "trace.js",

@@ -16,8 +16,13 @@ const windowsBar = (() => {
         ? "继续"
         : "Resume"
       : tr("Run");
-    $("scope").disabled = voice || busy || waiting;
+    $("scope").disabled = voice || busy || waiting || resumable;
+    $("endTask").hidden = !resumable || busy || waiting || voice;
+    $("endTask").textContent = uiLanguage.startsWith("zh")
+      ? "结束任务"
+      : "End task";
     if (!expanded || busy || voice) closeList();
+    window.updateBetaPanel?.(resumable);
     resizeBar();
   };
   let generation = 0;
@@ -37,12 +42,13 @@ const windowsBar = (() => {
     const trigger = $("scope");
     const visible = trigger.getAttribute("aria-expanded") === "true";
     closeList();
-    if (visible) return;
+    if (visible || resumable) return;
     const id = generation;
     try {
       const entries = await anydive.invoke("windows:list");
       if (
         id !== generation ||
+        resumable ||
         busy ||
         voice ||
         !expanded ||
@@ -90,6 +96,11 @@ const windowsBar = (() => {
   function init() {
     if (panel.classList.contains("windows")) return;
     panel.classList.add("windows");
+    if (prefs.windowsBeta) {
+      const script = document.createElement("script");
+      script.src = "../beta/panel.js";
+      document.head.append(script);
+    }
     $("vision").remove();
     $("modeBadge").remove();
     $("dryRun").closest("label").remove();
@@ -145,6 +156,7 @@ const windowsBar = (() => {
     });
     input.addEventListener("blur", () => (submitting = false));
     input.addEventListener("input", () => (submitting = false));
+    $("endTask").onclick = () => anydive.send("stop");
     $("scope").onclick = choose;
     input.addEventListener("focus", closeList);
     $("gear").addEventListener("click", closeList);

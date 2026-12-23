@@ -77,6 +77,7 @@ const {
   modelSettings,
   credentials,
   readKey,
+  safeReadKey,
   visionKeys,
   saveConfig,
   codexModels,
@@ -199,7 +200,21 @@ const mac = process.platform === "darwin";
 const openingClause = mac ? require("./voice-prefix").openingClause : null;
 const windows = process.platform === "win32";
 const windowsBeta =
-  windows && !app.isPackaged && process.argv.includes("--windows-beta");
+  windows &&
+  (require("../package.json").localWindowsBeta === true ||
+    (!app.isPackaged && process.argv.includes("--windows-beta")));
+const appTitle = windowsBeta ? "AnyDive Beta" : "AnyDive";
+const betaLab = windowsBeta ? new (require("../beta/lab").BetaLab)() : null;
+let betaRun;
+function dataDirectory() {
+  const root = app.getPath("userData");
+  return windowsBeta
+    ? require("../beta/profile").betaDirectory(
+        root,
+        (provider, saved) => !!safeReadKey(provider, saved, safeStorage),
+      )
+    : root;
+}
 const supportsPilot = mac || windows;
 const {
   WindowScope,
@@ -357,8 +372,16 @@ const selectedGatewayModel = () =>
     : config.deepseekGatewayModel || gatewayModel;
 function visionKey(r, entered) {
   if (r.host === "ollama") return "";
-  if (r.host === "direct")
-    return process.env.DEEPSEEK_API_KEY || entered || sessionKey;
+  if (r.host === "direct") {
+    const configuredBase = config.deepseekBaseUrl || routes.presets.direct.base;
+    const sameBase = r.base === configuredBase;
+    return (
+      (sameBase && safeReadKey("deepseek", config, safeStorage)) ||
+      entered ||
+      (sameBase && sessionKey) ||
+      ""
+    );
+  }
   if (r.host === "gateway") return entered || gatewaySpeechKey;
   return (
     entered ||
@@ -462,8 +485,35 @@ if (windows) {
   });
   ipcMain.handle("windows:select", (event, id) => {
     checkBar(event);
+    // Never discard a suspended task or transfer its context across windows.
+    if (live?.pilot?.pending || suspended?.pending || questions.pending)
+      throw Error(tr("Paused · Resume or add instructions"));
+    const selected = scope.select(id);
     stop();
-    return scope.select(id);
+    return selected;
+  });
+}
+if (betaLab) {
+  ipcMain.handle("windows:beta", async (event, op, data) => {
+    checkBarSender(event);
+    await journal.ready;
+    if (op === "read") {
+      return betaLab.snapshot(journal);
+    }
+    checkBar(event);
+    if (op === "start") {
+      if (live?.pilot?.pending || suspended?.pending || questions.pending)
+        throw Error("请先继续或结束暂停中的任务");
+      if (!config.onboarded || !usingPilot())
+        throw Error("请在设置里配置自定义网关或 DeepSeek 视觉模型");
+      const { run, prompt } = betaLab.start(journal, data, scoped());
+      stop();
+      betaRun = run;
+      void submit(prompt);
+      return;
+    }
+    betaLab.change(journal, op, data);
+    return betaLab.snapshot(journal);
   });
 }
 const apiKey = () =>
@@ -471,7 +521,7 @@ const apiKey = () =>
     ? pilotProfile()
       ? visionKey(activeVision())
       : process.env.DEEPSEEK_API_KEY || sessionKey
-    : readKey(provider(), config, safeStorage);
+    : safeReadKey(provider(), config, safeStorage);
 const guard = new Guard({
   access: platformAccess(),
   bounds: () => {
@@ -603,6 +653,7 @@ function settings() {
     performance: summary(),
     provider: provider(),
     windowsProviders: windows ? windowsProviders : undefined,
+    windowsBeta,
     locale,
     fallbackProvider: availableKey(config) || "gemini",
     defaults,
@@ -611,8 +662,8 @@ function settings() {
     credentials: {
       ...creds,
       deepseek: {
-        env: process.env.DEEPSEEK_API_KEY ? "DEEPSEEK_API_KEY" : null,
-        saved: !!sessionKey,
+        ...creds.deepseek,
+        available: !!safeReadKey("deepseek", config, safeStorage),
       },
     },
     speechModels,
@@ -834,6 +885,7 @@ function stop(message = "", settings = false) {
     windows && settings
       ? (live?.pilot?.suspendedTask(true) ?? suspended)
       : null;
+  if (!suspended?.pending) betaRun = undefined;
   journal?.finish(message ? "failed" : "interrupted", message);
   dictation?.close();
   dictation = null;
@@ -848,7 +900,7 @@ function stop(message = "", settings = false) {
   voice = busy = false;
   taskStatus?.finish();
   visibility?.restore();
-  tray?.setToolTip("AnyDive");
+  tray?.setToolTip(appTitle);
   globalShortcut.unregister("Escape");
   ui("reset");
   if (windows) ui("resumable", !!suspended?.pending);
@@ -863,7 +915,7 @@ function updateTrayMenu() {
   taskStatus?.render();
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: tr("Show AnyDive"), click: show },
+      { label: tr("Show AnyDive") + (windowsBeta ? " Beta" : ""), click: show },
       ...(supportsPilot
         ? [
             {
@@ -922,9 +974,10 @@ function finish(message) {
           : "done",
     message,
   );
+  if (!live?.pilot?.pending) betaRun = undefined;
   guard.reset();
   visibility?.restore();
-  tray?.setToolTip(voice ? listeningTip() : "AnyDive");
+  tray?.setToolTip(voice ? listeningTip() : appTitle);
   disarm();
   busy = false;
   taskStatus?.finish(voice, !!live?.pilot?.pending);
@@ -1340,7 +1393,7 @@ async function execute(steps, localOnly, metrics, revision, progress) {
       continue;
     }
     if (a === "create_text") {
-      document = await createText(app.getPath("userData"), s.text);
+      document = await createText(dataDirectory(), s.text);
       result = [
         result,
         tr("Saved {file}", {
@@ -1562,6 +1615,7 @@ function windowsPilotDriver() {
 function pilotEnvironment(prepare) {
   return {
     options: config.pilot,
+    sample: (image) => sample(image),
     displayRevision: () => displayRevision,
     capture: scoped()
       ? new WindowCapture(scope)
@@ -1700,6 +1754,10 @@ function connect(preparedKey) {
             },
             ...((mac || windows) && { correctionLimit: 3 }),
             ...(windows && {
+              // Activate only after Pilot has retained the goal. A rejected
+              // foreground request must leave the first turn resumable.
+              activateTarget: () =>
+                scoped() ? activateScope(epoch) : release(),
               holdingForCommand,
               recover(message) {
                 if (client !== live) return;
@@ -1714,19 +1772,28 @@ function connect(preparedKey) {
                   scope.api.pid(handle),
                   scope.api.bounds(handle),
                 ]),
-              controlHints: (display, signal, handle) =>
-                require("./windows/grounding").controlHints(
-                  path.join(
-                    app.isPackaged
-                      ? process.resourcesPath
-                      : path.join(__dirname, "../.build"),
-                    "ControlHints.exe",
-                  ),
-                  scope,
-                  display,
-                  signal,
-                  handle,
-                ),
+              ...(!app.isPackaged &&
+              windowsBeta &&
+              process.argv.includes("--control-hints")
+                ? {
+                    controlHints: (display, signal, handle) =>
+                      require("./windows/grounding").controlHints(
+                        path.join(
+                          app.isPackaged
+                            ? process.resourcesPath
+                            : path.join(__dirname, "../.build"),
+                          "ControlHints.exe",
+                        ),
+                        scope,
+                        display,
+                        signal,
+                        handle,
+                      ),
+                  }
+                : {
+                    analyzeView: require("./windows/visual-centers")
+                      .analyzeView,
+                  }),
               beta: windowsBeta,
               clickLoop: () =>
                 require("./windows/click-loop").clickLoop(sample),
@@ -2004,7 +2071,14 @@ ipcMain.handle("save", (_, prefs) => {
     !prefs.remove;
   const profile = supportsPilot && next.provider === "deepseek";
   const newRoute = profile
-    ? routes.resolveVision({ ...prefs.pilotVision, line: prefs.gatewayLine })
+    ? routes.resolveVision({
+        ...prefs.pilotVision,
+        line: prefs.gatewayLine,
+        ...(prefs.baseUrl &&
+          prefs.pilotVision.host === "direct" && {
+            base: prefs.baseUrl,
+          }),
+      })
     : null;
   const custom =
     useDeepSeekVoice && prefs.customPilotVoice
@@ -2030,7 +2104,9 @@ ipcMain.handle("save", (_, prefs) => {
       host: newRoute.host,
       model: newRoute.model,
       effort: newRoute.effort,
-      ...(newRoute.host === "compatible" && { base: newRoute.base }),
+      ...(["compatible", "direct"].includes(newRoute.host) && {
+        base: newRoute.base,
+      }),
     };
     if (next.deepseekGateway) next.deepseekGatewayModel = newRoute.model;
     next.customPilotVoice = custom || undefined;
@@ -2090,16 +2166,19 @@ ipcMain.handle("save", (_, prefs) => {
   next.pilot = pilotOptions(prefs.pilot ?? config.pilot);
   const nextKey =
     prefs.provider === "deepseek" && (!profile || newRoute.host === "direct")
-      ? prefs.key || (prefs.remove ? "" : sessionKey)
+      ? safeReadKey("deepseek", next, safeStorage) ||
+        (prefs.remove ||
+        (newRoute && !routes.sameEndpoint(newRoute, activeVision()))
+          ? ""
+          : sessionKey)
       : "";
   if (
     prefs.provider === "deepseek" &&
     (!profile || newRoute.host === "direct") &&
-    !process.env.DEEPSEEK_API_KEY &&
     !nextKey &&
     !prefs.remove
   )
-    throw Error(tr("Enter a DeepSeek key in Settings for this session."));
+    throw Error(tr("Enter your DeepSeek API key in Settings."));
   if (prefs.provider === "openrouter") {
     const entry = routerList?.find((m) => m.id === prefs.model);
     next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
@@ -2107,12 +2186,12 @@ ipcMain.handle("save", (_, prefs) => {
   }
   const sameConnection =
     windows &&
-    !!suspended &&
+    !!(suspended || live?.pilot?.pending || questions.pending) &&
     next.provider === provider() &&
     !prefs.remove &&
     !prefs.key &&
     !prefs.pilotKey &&
-    nextKey === sessionKey &&
+    (!profile || newRoute.host !== "direct" || nextKey === sessionKey) &&
     nextVisionKey === otherVisionKey &&
     nextGatewayKey === gatewaySpeechKey &&
     (profile
@@ -2666,13 +2745,15 @@ async function submit(input, voiceMetrics, earlyResult) {
               configuredSpeech(config).speechModel
           : "",
       );
+      if (row && betaRun) row.beta = betaRun;
       journal.voice(row, input, voiceMetrics);
     }
     if (scoped()) {
       checkScope();
       if (voiceMetrics) scope.check();
-      else await activateScope(token);
-    } else if (token === epoch) await release();
+      else if (!usingPilot()) await activateScope(token);
+    } else if (token === epoch && !(windows && usingPilot() && !voiceMetrics))
+      await release();
     if (token !== epoch) return;
     if (step) {
       if (!["label", "open", "record"].includes(step.action)) await delay(35);
@@ -2780,10 +2861,7 @@ if (supportsPilot && process.argv.includes("--check-local-settings")) {
     };
     try {
       const prefs = JSON.parse(
-        fs.readFileSync(
-          path.join(app.getPath("userData"), "preferences.json"),
-          "utf8",
-        ),
+        fs.readFileSync(path.join(dataDirectory(), "preferences.json"), "utf8"),
       );
       result.configured = !!prefs.onboarded;
       if (windows && speechSource(prefs) === "api") {
@@ -2873,7 +2951,7 @@ else
         console.warn("Application discovery unavailable"),
       );
 
-    configPath = path.join(app.getPath("userData"), "preferences.json");
+    configPath = path.join(dataDirectory(), "preferences.json");
     if (fs.existsSync(configPath)) {
       try {
         const saved = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -2882,6 +2960,7 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
+    sessionKey = safeReadKey("deepseek", config, safeStorage) || "";
     if (windows) delete config.dryRun;
     // Do not auto-connect an imported local-service or Apple speech profile.
     if (
@@ -2901,9 +2980,10 @@ else
     }
     if (supportsPilot)
       journal = new ControlHistory(
-        path.join(app.getPath("userData"), "control-history.bin"),
+        path.join(path.dirname(configPath), "control-history.bin"),
         safeStorage,
         config.recordHistory !== false,
+        { beta: windowsBeta },
       );
     // Optional one-shot session credential via a private pipe, never argv or preferences.
     if (
@@ -2974,7 +3054,7 @@ else
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
         .resize({ width: 18, height: 18 }),
     );
-    tray.setToolTip("AnyDive");
+    tray.setToolTip(appTitle);
     if (supportsPilot) {
       const { TaskStatus } = require("./task-status");
       taskStatus = new TaskStatus(
@@ -2982,7 +3062,7 @@ else
           ? {
               isDestroyed: () => tray.isDestroyed(),
               setTitle: (title) =>
-                tray.setToolTip(title ? "AnyDive · " + title : "AnyDive"),
+                tray.setToolTip(appTitle + (title ? " · " + title : "")),
             }
           : tray,
         tr,
@@ -2992,7 +3072,12 @@ else
     updateTrayMenu();
     // macOS opens the native context menu. Focusing the bar would interrupt a task.
     if (!mac) tray.on("click", show);
-    if (windows) powerMonitor.on("lock-screen", () => stop());
+    if (windows)
+      powerMonitor.on("lock-screen", () => {
+        // Drop the transport, input, pending plan and captured images. Keep a
+        // text-only checkpoint for an explicit resume after unlocking.
+        stop("", !!(live?.pilot?.pending || suspended?.pending));
+      });
     app.on("activate", show);
     app.on("second-instance", (_, argv) => {
       if (argv.includes("--stop")) {

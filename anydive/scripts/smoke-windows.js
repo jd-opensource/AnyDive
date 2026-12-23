@@ -27,6 +27,9 @@ for (const name of Object.keys(process.env))
 const out = path.resolve(".build", "windows-check");
 fs.mkdirSync(out, { recursive: true });
 const firstLaunch = process.argv.includes("--first-launch");
+const beta =
+  process.argv.includes("--windows-beta") ||
+  loadApp("../package.json").localWindowsBeta === true;
 if (!firstLaunch)
   fs.writeFileSync(
     path.join(root, "preferences.json"),
@@ -95,6 +98,7 @@ async function point(selector) {
     workspace,
   );
 }
+let betaRequest;
 let disconnect = false;
 let desktopFrames = 0,
   desktopRequests = 0;
@@ -152,6 +156,13 @@ global.fetch = async (url, options) => {
       assert.equal(width, 64);
       assert.equal(height, 64);
       assert(!options.headers.Authorization);
+      if (betaRequest) {
+        const context = JSON.parse(request.messages[1].content);
+        assert.equal(context.request, betaRequest);
+        assert.deepEqual(context.history, []);
+        assert(!context.conversation);
+        betaRequest = undefined;
+      }
       if (disconnect) {
         const context = JSON.parse(request.messages[1].content);
         assert.equal(context.request, "Keep the original request");
@@ -426,6 +437,25 @@ app
       ),
     );
     assert.equal(desktopFrames, 0);
+    if (beta) {
+      await until(() =>
+        run('document.querySelectorAll(".betaCard").length===8'),
+      );
+      await until(() =>
+        run(
+          '$("betaPanel").offsetHeight>150 && $("betaPanel").getBoundingClientRect().bottom<=innerHeight',
+        ),
+      );
+      await snapshot(bar, "beta-cases");
+      assert(
+        await run(
+          'document.querySelector(".betaModel").textContent.includes("Fixture model")',
+        ),
+      );
+      assert(
+        fs.existsSync(path.join(root, "windows-beta", "preferences.json")),
+      );
+    } else assert(await run('!$("betaPanel")'));
     await run("openSettings()");
     assert(
       await run(`prefs.locale === "en" && document.documentElement.lang === "en" &&
@@ -682,13 +712,15 @@ app
         // Reproduce the same wording after the preceding turn has finished.
         const beforeUpdate = desktopRequests;
         await run(
-          "input.value=" +
+          '$("dismiss").click();input.value=' +
             JSON.stringify(mixedUpdate) +
             ';refresh();$("runTask").click()',
         );
         await until(() => desktopRequests > beforeUpdate);
         await until(() =>
-          run('!busy && $("answer").textContent==="Desktop seen"'),
+          run(
+            '!busy && !$("scope").disabled && $("answer").textContent==="Desktop seen"',
+          ),
         );
         console.log(
           "Editing preserved inference. Enter and Send replanned with context and blocked late input.",
@@ -699,6 +731,24 @@ app
         );
         await until(() =>
           run('!busy && $("answer").textContent.includes("401")'),
+        );
+        assert(await run('$("scope").disabled'));
+        assert(
+          await run(
+            'anydive.invoke("windows:select", null).then(()=>false,()=>true)',
+          ),
+          "Selecting a window should not discard a paused task",
+        );
+        require("electron").powerMonitor.emit("lock-screen");
+        await until(() =>
+          run(
+            '$("scope").disabled && $("runTask").textContent==="Resume" && !$("answer").textContent.includes("401")',
+          ),
+        );
+        assert(
+          await run(
+            'anydive.invoke("windows:select", null).then(()=>false,()=>true)',
+          ),
         );
         await run('anydive.send("hide")');
         await until(() => !bar.isVisible());
@@ -715,7 +765,7 @@ app
         );
         assert.equal(disconnect, false);
         console.log(
-          "Gateway error, hide and shortcut preserved the original request.",
+          "Gateway error, scope protection, simulated lock and shortcut preserved the original request.",
         );
         const { move, click, type, active } = driver;
         const { WindowsInputError } = loadApp("input-guard");
@@ -806,6 +856,49 @@ app
       ),
     );
     await snapshot(bar, "zh-Hans");
+    if (beta) {
+      const readLab = () => run('anydive.invoke("windows:beta","read")');
+      const item = (await readLab()).deck[0];
+      const before = desktopRequests;
+      assert.equal(desktopRequests, before);
+      betaRequest = item.prompt;
+      await run('document.querySelector(".betaCard .betaRun").click()');
+      await until(() =>
+        run(
+          '!busy && !!document.querySelector(".betaResult") && $("answer").textContent==="Desktop seen"',
+        ),
+      );
+      assert(!betaRequest && desktopRequests === before + 1);
+      const first = (await readLab()).recent[0];
+      assert.equal(first.seed, item.seed);
+      assert.equal(first.model, "fixture-vision");
+      await run('document.querySelector(".betaGrades button").click()');
+      await until(async () => (await readLab()).recent[0]?.grade === "通过");
+      await snapshot(bar, "beta-review");
+      await run('document.querySelectorAll(".betaNav button")[1].click()');
+      betaRequest = item.prompt;
+      await run('document.querySelector(".betaAgain").click()');
+      await until(
+        async () =>
+          !betaRequest &&
+          (await run(
+            '!busy && document.querySelectorAll(".betaResult").length===2',
+          )),
+      );
+      const repeated = (await readLab()).recent[0];
+      assert.notEqual(first.runId, repeated.runId);
+      assert.equal(repeated.seed, first.seed);
+      assert(!repeated.grade);
+      assert.equal(desktopRequests, before + 2);
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(root, "preferences.json"), "utf8"))
+          .models.custom,
+        "Fixture model",
+      );
+      console.log(
+        "Beta startup, isolated preferences, fresh case, manual grade and same-task replay passed.",
+      );
+    }
     invalidBatch = true;
     const beforeRetry = desktopRequests;
     await run('input.value="Check the command";refresh();$("runTask").click()');
@@ -827,6 +920,9 @@ app
     await snapshot(bar, "trace-error");
     await run('$("dismiss").click()');
     assert(await run('$("trace").hidden && !$("traceRows").childElementCount'));
+    assert(await run('!$("endTask").hidden && $("scope").disabled'));
+    await run('$("endTask").click()');
+    await until(() => run('$("endTask").hidden && !$("scope").disabled'));
     desktopTest = invalidBatch = false;
     const initialFrames = desktopFrames;
     await run("openSettings()");
@@ -902,10 +998,7 @@ app
     const diagnostics = rows
       .flatMap((row) => row.events)
       .filter((e) => e.diagnostics);
-    assert.equal(
-      diagnostics.length > 0,
-      process.argv.includes("--windows-beta"),
-    );
+    assert.equal(diagnostics.length > 0, beta);
     assert(!JSON.stringify(diagnostics).includes("data:image/"));
     await run("showControlHistory(false)");
     assert(!(await run('anydive.invoke("history")')).enabled);
@@ -913,6 +1006,11 @@ app
     assert((await run('anydive.invoke("history")')).enabled);
     await run('showControlHistory("clear")');
     assert.equal((await run('anydive.invoke("history")')).rows.length, 0);
+    if (beta)
+      assert.equal(
+        (await run('anydive.invoke("windows:beta","read")')).recent.length,
+        0,
+      );
     await run(
       'tabs("Connection");$("provider").value="deepseek";loadProvider()',
     );

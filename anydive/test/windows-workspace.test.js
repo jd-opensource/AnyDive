@@ -106,6 +106,31 @@ test("window coordinates, occlusion, movement, foreground and handle reuse", asy
   changeOwner();
   assert.throws(() => scope.check());
 });
+test("Window overview, visual candidates and inspection crop use a single source frame", async () => {
+  const { scope, capturer } = await fixture();
+  const cap = new WindowCapture(scope);
+  cap.select(1);
+  const original = capturer.getSources;
+  let count = 0;
+  capturer.getSources = async (options) => {
+    count++;
+    const sources = await original(options);
+    sources[0].thumbnail.crop = (rect) => {
+      assert.deepEqual(rect, { x: 250, y: 125, width: 500, height: 250 });
+      return { toJPEG: () => Buffer.from("crop") };
+    };
+    return sources;
+  };
+  const frame = await cap.frame(
+    { x: 200, y: 200, w: 400, h: 400 },
+    new AbortController().signal,
+    (img) => img.getSize(),
+  );
+  assert.equal(count, 1);
+  assert.deepEqual(frame.analysis, { width: 1250, height: 625 });
+  assert.equal(frame.images.length, 2);
+  assert.deepEqual(frame.meta.crop, [200, 200, 400, 400]);
+});
 test("window capture discards stale and missing thumbnails without a desktop fallback", async () => {
   const { scope, api, capturer } = await fixture();
   const original = capturer.getSources;

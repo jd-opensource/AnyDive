@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Télécharger AnyDive pour macOS"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.4/AnyDive-0.1.0-preview.4-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Aper%C3%A7u%20Windows%20x64-2458B5?style=for-the-badge&amp;logoColor=white" alt="Télécharger la préversion pour Windows x64"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Aper%C3%A7u%20Windows%20x64-2458B5?style=for-the-badge&amp;logoColor=white" alt="Télécharger la préversion pour Windows x64"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Aper%C3%A7u%20APK%20Android-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Télécharger l’APK de la préversion pour Android"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/D%C3%A9mos%20robotiques-3454F5?style=for-the-badge" alt="Essayer les démonstrations de robotique"></a>
   <a href="#community"><img src="https://img.shields.io/badge/Groupe%20WeChat-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Rejoindre le groupe AnyDive sur WeChat"></a>
@@ -62,7 +62,7 @@ AnyDive réunit dans un même environnement des agents capables de manipuler un 
 
 | Objectif | Pour commencer | Prérequis |
 | --- | --- | --- |
-| **Piloter un ordinateur à la voix en temps réel**, d’une commande simple à une tâche qui mobilise plusieurs applications | [Configurer macOS](#anydive-macos) · [Préversion Windows](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4) | Mac avec puce Apple ou Windows 11 x64 |
+| **Piloter un ordinateur à la voix en temps réel**, d’une commande simple à une tâche qui mobilise plusieurs applications | [Configurer macOS](#anydive-macos) · [Préversion Windows](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Mac avec puce Apple ou Windows 11 x64 |
 | **Commander un téléphone Android à la voix ou par écrit** | [Préversion Android](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Configurer le Mac et jumeler les appareils](mobile_anydive/PHONE_EN.md) | Téléphone sous Android 13 ou version ultérieure et Mac |
 | **Guider des robots simulés à la voix** pour qu’ils saisissent et déplacent des objets avec un ou deux bras | [RUA ① · LIBERO et RoboDojo](#rua-manipulation) | Serveur de simulation Linux et navigateur |
 | **Faire manipuler un ordinateur par un robot** à l’aide d’une souris et d’un clavier simulés et modifier les consignes en cours de tâche | [RUA ② · ROSWorld](#rua-computer) | Serveur équipé d’un GPU NVIDIA et navigateur |
@@ -279,7 +279,7 @@ Depuis la racine du dépôt, utilisez l’environnement `.venv` créé plus haut
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>Préversion disponible</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4">Préversion pour Windows 11 x64</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Préversion pour Windows 11 x64</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>
