@@ -1,6 +1,8 @@
 // Shared by the macOS model picker and the request builder. Persist a single
 // choice so an old level cannot override a later Non-think selection.
 const pilotReasoning = (() => {
+  const isInkling = (host, model) =>
+    host === "compatible" && model === "thinkingmachines/Inkling-2-Small";
   const standard = ["low", "medium", "high"];
   const extended = [...standard, "xhigh"];
   const budgets = { low: 1024, medium: 4096, high: 8192 };
@@ -16,6 +18,8 @@ const pilotReasoning = (() => {
     });
     const unsupported = rule([], false);
     if (!id) return unsupported;
+    if (isInkling(host, model))
+      return rule(["minimal", ...standard], true, "minimal", "inkling");
     if (host === "ollama") {
       if (local === false) return unsupported;
       if (/^gpt-oss/.test(id)) return rule(standard, false);
@@ -77,6 +81,6 @@ const pilotReasoning = (() => {
       };
     return { reasoning_effort: value === "on" ? "low" : value };
   }
-  return { describe, allowed, choice, fields };
+  return { describe, allowed, choice, fields, isInkling };
 })();
 if (typeof module !== "undefined") module.exports = pilotReasoning;

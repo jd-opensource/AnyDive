@@ -417,7 +417,7 @@ anydive.on("ui", async (name, data) => {
           ],
           { duration: 260, easing: "ease-out" },
         );
-      input.focus();
+      if ($("settings").hidden) input.focus();
       break;
     case "question":
       questionCard(data);

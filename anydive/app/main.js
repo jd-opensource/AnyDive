@@ -307,6 +307,7 @@ ipcMain.on("narrationState", (event, value) => {
 });
 
 const primary = () => screen.getPrimaryDisplay();
+const accounts = require("./pilot/accounts");
 let otherVisionKey = "",
   customVoiceKey = "",
   sessionKey = "",
@@ -355,38 +356,105 @@ const selectedGatewayModel = () =>
   gatewayTask()
     ? activeVision().model
     : config.deepseekGatewayModel || gatewayModel;
+function directEnvironment(r) {
+  return (
+    r.host === "direct" &&
+    r.base === routes.presets.direct.base &&
+    !!process.env.DEEPSEEK_API_KEY
+  );
+}
 function visionKey(r, entered) {
   if (r.host === "ollama") return "";
-  if (r.host === "direct") {
-    const configuredBase = config.deepseekBaseUrl || routes.presets.direct.base;
-    const sameBase = r.base === configuredBase;
+  if (!mac) {
+    if (r.host === "direct") {
+      const configuredBase =
+        config.deepseekBaseUrl || routes.presets.direct.base;
+      const sameBase = r.base === configuredBase;
+      return (
+        (sameBase && safeReadKey("deepseek", config, safeStorage)) ||
+        entered ||
+        (sameBase && sessionKey) ||
+        ""
+      );
+    }
+    if (r.host === "gateway") return entered || gatewaySpeechKey;
     return (
-      (sameBase && safeReadKey("deepseek", config, safeStorage)) ||
       entered ||
-      (sameBase && sessionKey) ||
-      ""
+      (pilotProfile() && routes.sameEndpoint(activeVision(), r)
+        ? otherVisionKey
+        : "")
     );
   }
-  if (r.host === "gateway") return entered || gatewaySpeechKey;
-  return (
-    entered ||
-    (pilotProfile() && routes.sameEndpoint(activeVision(), r)
-      ? otherVisionKey
-      : "")
-  );
+  if (directEnvironment(r)) return process.env.DEEPSEEK_API_KEY;
+  if (entered) return entered;
+  if (pilotProfile() && routes.sameEndpoint(activeVision(), r)) {
+    const current = r.host === "direct" ? sessionKey : otherVisionKey;
+    if (current) return current;
+  }
+  const saved = accounts.get(config, accounts.vision(r), safeStorage);
+  if (
+    !saved &&
+    r.host === "direct" &&
+    r.base === (config.deepseekBaseUrl || routes.presets.direct.base)
+  )
+    return safeReadKey("deepseek", config, safeStorage, {}) || "";
+  return saved;
+}
+function voiceCredential(target, entered) {
+  if (!mac && !entered) {
+    if (target?.host === "gateway") return gatewaySpeechKey;
+    if (target?.host === "compatible")
+      return target.base === config.customPilotVoice?.base
+        ? customVoiceKey
+        : "";
+    return deepSeekSpeechKey;
+  }
+  if (entered || !target) return entered || "";
+  if (
+    pilotProfile() &&
+    accounts.id(target) === accounts.id(accounts.currentVoice(config))
+  ) {
+    const current =
+      target.host === "gateway"
+        ? gatewaySpeechKey
+        : target.host === "compatible"
+          ? customVoiceKey
+          : deepSeekSpeechKey;
+    if (current) return current;
+  }
+  return accounts.get(config, target, safeStorage);
 }
 function officialVoiceKey(entered) {
   return require("./providers").deepSeekVoiceKey(
     config,
     safeStorage,
-    entered || deepSeekSpeechKey,
+    voiceCredential(accounts.voice("official"), entered),
   );
 }
 function customCredential(route, entered) {
-  return (
-    entered ||
-    (route.base === config.customPilotVoice?.base ? customVoiceKey : "")
-  );
+  return voiceCredential(accounts.voice("compatible", null, route), entered);
+}
+function restorePilotKeys() {
+  if (!mac || !pilotProfile()) return;
+  const restore = (t) => {
+    try {
+      return accounts.get(config, t, safeStorage);
+    } catch {
+      console.warn("Saved Pilot credential unavailable");
+      return "";
+    }
+  };
+  const r = activeVision(),
+    s = accounts.currentVoice(config);
+  if (r.host === "direct")
+    sessionKey = directEnvironment(r)
+      ? process.env.DEEPSEEK_API_KEY
+      : restore(accounts.vision(r)) ||
+        safeReadKey("deepseek", config, safeStorage, {});
+  else otherVisionKey = restore(accounts.vision(r));
+  if (s?.host === "compatible") customVoiceKey = restore(s);
+  if (s?.host === "official") deepSeekSpeechKey = restore(s);
+  if (s?.host === "gateway") gatewaySpeechKey = restore(s);
 }
 const visionProvider = () =>
   officialOpenAI()
@@ -624,14 +692,24 @@ function settings() {
       ...creds,
       deepseek: {
         ...creds.deepseek,
-        available: !!safeReadKey("deepseek", config, safeStorage),
+        available:
+          !!safeReadKey("deepseek", config, safeStorage) ||
+          !!(
+            mac &&
+            pilotProfile() &&
+            activeVision().host === "direct" &&
+            sessionKey
+          ),
+        ...(mac && { officialEnv: !!process.env.DEEPSEEK_API_KEY }),
       },
     },
     speechModels,
     pilotPresets: routes.presets,
+    pilotLines: routes.lines,
     pilotVision: activeVision(),
     gatewayLine: config.gatewayLine || "cdn",
     pilotKeyReady: !!otherVisionKey,
+    pilotAccounts: mac ? accounts.metadata(config) : [],
     customPilotVoice: config.customPilotVoice,
     customVoiceReady: !!customVoiceKey,
     gatewayVoices,
@@ -1868,6 +1946,22 @@ ipcMain.handle("settings", () => {
   startupAccess = false;
   return current;
 });
+if (mac) {
+  ipcMain.handle("forgetPilotKey", (event, scope) => {
+    checkBar(event);
+    const next = { ...config };
+    accounts.forget(next, scope);
+    const visual = accounts.id(accounts.vision(activeVision())) === scope;
+    const speech = accounts.id(accounts.currentVoice(config)) === scope;
+    if (visual && pilotProfile()) next.autoVisionProvider = null;
+    accounts.write(configPath, next);
+    config = next;
+    if (visual) otherVisionKey = sessionKey = "";
+    if (speech) customVoiceKey = deepSeekSpeechKey = gatewaySpeechKey = "";
+    if (visual || speech) stop();
+    return settings();
+  });
+}
 if (supportsPilot) {
   ipcMain.handle("pilotCatalog", async (event, details) => {
     checkBar(event);
@@ -1909,7 +2003,10 @@ if (supportsPilot) {
     const key = custom
       ? customCredential(custom, entered)
       : gw
-        ? entered || gatewaySpeechKey
+        ? voiceCredential(
+            accounts.voice("gateway", d.line, null, d.model),
+            entered,
+          )
         : officialVoiceKey(entered);
     if (!key && !custom) throw Error("Voice API key required.");
     const { Dictation } = require("./dictation");
@@ -1952,13 +2049,21 @@ ipcMain.handle("getKey", (_, id) => {
   if (id === "api")
     return shell.openExternal("https://platform.openai.com/api-keys");
 });
-ipcMain.handle("save", (_, prefs) => {
+ipcMain.handle("save", (event, prefs) => {
+  if (mac) checkBarSender(event);
   if (
     !supported(prefs.provider) ||
     (windows && prefs.pilotVision?.host === "ollama")
   )
     throw Error("Unavailable");
-  const next = saveConfig(config, prefs, safeStorage);
+  // On Mac the account store owns the Pilot key, including session-only mode.
+  // Avoid a second encrypted copy in the legacy single-endpoint slot.
+  const macPilot = mac && prefs.provider === "deepseek";
+  const next = saveConfig(
+    config,
+    macPilot ? { ...prefs, key: "", requireKey: false } : prefs,
+    safeStorage,
+  );
   if (windows) {
     delete next.dryRun;
     next.shareControls = false;
@@ -2005,6 +2110,12 @@ ipcMain.handle("save", (_, prefs) => {
           }),
       })
     : null;
+  if (
+    macPilot &&
+    newRoute.host === "direct" &&
+    newRoute.base !== next.deepseekBaseUrl
+  )
+    throw Error("DeepSeek endpoint mismatch.");
   const custom =
     useDeepSeekVoice && prefs.customPilotVoice
       ? customVoiceRoute(
@@ -2019,7 +2130,9 @@ ipcMain.handle("save", (_, prefs) => {
     ? customCredential(custom, prefs.customPilotKey?.trim())
     : "";
   const nextVisionKey =
-    profile && !["direct", "gateway", "ollama"].includes(newRoute.host)
+    profile &&
+    (mac || newRoute.host !== "gateway") &&
+    !["direct", "ollama"].includes(newRoute.host)
       ? visionKey(newRoute, prefs.pilotKey?.trim())
       : "";
   if (profile) {
@@ -2043,12 +2156,18 @@ ipcMain.handle("save", (_, prefs) => {
       throw Error(newRoute.name + " · API key required.");
   }
   const nextGatewayKey =
-    useGateway || next.deepseekGateway
-      ? prefs.gatewaySpeechKey?.trim() || gatewaySpeechKey
+    useGateway || (!mac && next.deepseekGateway)
+      ? voiceCredential(
+          accounts.voice("gateway", prefs.gatewayLine, null, prefs.speechModel),
+          prefs.gatewaySpeechKey?.trim(),
+        )
       : "";
   const nextSpeechKey =
     useDeepSeekVoice && !useGateway && !custom
-      ? prefs.deepseekSpeechKey?.trim() || deepSeekSpeechKey
+      ? voiceCredential(
+          accounts.voice("official"),
+          prefs.deepseekSpeechKey?.trim(),
+        )
       : "";
   if (supportsPilot && next.provider === "deepseek") {
     next.deepseekRealtime = !!prefs.realtimeSpeech && !prefs.remove;
@@ -2056,7 +2175,10 @@ ipcMain.handle("save", (_, prefs) => {
       custom ? undefined : (prefs.speechModel ?? previousVoice.speechModel),
     );
     next.autoListen = false;
-    if ((useGateway || next.deepseekGateway) && !nextGatewayKey)
+    if (
+      (useGateway && !nextGatewayKey) ||
+      (next.deepseekGateway && !(mac ? nextVisionKey : nextGatewayKey))
+    )
       throw Error("Enter the OhMyGPT API key.");
     if (
       nextGatewayKey &&
@@ -2067,7 +2189,7 @@ ipcMain.handle("save", (_, prefs) => {
         deepSeekSpeechKey,
         nextSpeechKey,
         nextCustomKey,
-        nextVisionKey,
+        ...(!next.deepseekGateway ? [nextVisionKey] : []),
         process.env.OPENAI_API_KEY,
       ].includes(nextGatewayKey)
     )
@@ -2091,11 +2213,15 @@ ipcMain.handle("save", (_, prefs) => {
   next.pilot = pilotOptions(prefs.pilot ?? config.pilot);
   const nextKey =
     prefs.provider === "deepseek" && (!profile || newRoute.host === "direct")
-      ? safeReadKey("deepseek", next, safeStorage) ||
-        (prefs.remove ||
-        (newRoute && !routes.sameEndpoint(newRoute, activeVision()))
+      ? mac && profile
+        ? prefs.remove
           ? ""
-          : sessionKey)
+          : visionKey(newRoute, prefs.key?.trim())
+        : safeReadKey("deepseek", next, safeStorage) ||
+          (prefs.remove ||
+          (newRoute && !routes.sameEndpoint(newRoute, activeVision()))
+            ? ""
+            : sessionKey)
       : "";
   if (
     prefs.provider === "deepseek" &&
@@ -2134,7 +2260,7 @@ ipcMain.handle("save", (_, prefs) => {
       routes.recipient(newRoute) !== routes.recipient(activeVision())) ||
     next.deepseekGateway !== gatewayTask() ||
     (next.deepseekGateway &&
-      (nextGatewayKey !== gatewaySpeechKey ||
+      ((!mac && nextGatewayKey !== gatewaySpeechKey) ||
         next.deepseekGatewayModel !== selectedGatewayModel())) ||
     next.customBaseUrl !== config.customBaseUrl ||
     next.customSecret !== config.customSecret ||
@@ -2143,7 +2269,26 @@ ipcMain.handle("save", (_, prefs) => {
   ) {
     next.autoVisionProvider = null;
   }
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  if (macPilot) {
+    if (newRoute.host === "direct" && !directEnvironment(newRoute))
+      delete next.deepseekSecret;
+    if (!directEnvironment(newRoute))
+      accounts.put(
+        next,
+        accounts.vision(newRoute),
+        newRoute.host === "direct" ? nextKey : nextVisionKey,
+        prefs.rememberVision,
+        safeStorage,
+      );
+    accounts.put(
+      next,
+      accounts.currentVoice(next),
+      nextCustomKey || nextGatewayKey || nextSpeechKey,
+      prefs.rememberVoice,
+      safeStorage,
+    );
+    accounts.write(configPath, next);
+  } else fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
   if (locale !== language(config.interfaceLanguage)) {
     locale = language(config.interfaceLanguage);
@@ -2158,6 +2303,22 @@ ipcMain.handle("save", (_, prefs) => {
   preloadKey();
   return settings();
 });
+// A non-activating macOS panel can leave the previous app owning keyboard
+// input even after Chromium selected the next text field.
+if (mac)
+  ipcMain.on("settings-edit-focus", (event) => {
+    if (
+      !showingSettings ||
+      !bar ||
+      bar.isDestroyed() ||
+      !bar.isVisible() ||
+      event.sender !== bar.webContents ||
+      event.senderFrame !== bar.webContents.mainFrame
+    )
+      return;
+    if (!bar.isFocused()) bar.focus();
+    if (!bar.webContents.isFocused()) bar.webContents.focus();
+  });
 ipcMain.on("resize", (event, height, settings, mode) => {
   if (
     !bar ||
@@ -2791,6 +2952,16 @@ if (supportsPilot && process.argv.includes("--check-local-settings")) {
         ),
       );
       result.configured = !!prefs.onboarded;
+      if (mac && prefs.provider === "deepseek") {
+        const target = accounts.vision(routes.currentVision(prefs));
+        result.credentialReady =
+          !!accounts.get(prefs, target, safeStorage) ||
+          !!(
+            target.host === "direct" &&
+            safeReadKey("deepseek", prefs, safeStorage)
+          );
+        result.effort = target.effort;
+      }
       if (windows && speechSource(prefs) === "api") {
         result.realtimeEnabled = configuredSpeech(prefs).realtimeSpeech;
         result.realtimeKeyReady = !!readKey("api", prefs, safeStorage);
@@ -2911,7 +3082,36 @@ else
         safeStorage,
         config.recordHistory !== false,
       );
-    // Optional one-shot session credential via a private pipe, never argv or preferences.
+    restorePilotKeys();
+    // A private pipe is session-only unless the local user explicitly opts in.
+    if (
+      mac &&
+      pilotProfile() &&
+      process.argv.includes("--inkling-key-stdin") &&
+      !process.stdin.isTTY
+    ) {
+      otherVisionKey = require("./inkling").sessionKey(
+        activeVision(),
+        fs.readFileSync(0, "utf8"),
+      );
+      if (!otherVisionKey) return app.exit(1);
+      if (process.argv.includes("--remember-inkling")) {
+        try {
+          accounts.put(
+            config,
+            accounts.vision(activeVision()),
+            otherVisionKey,
+            true,
+            safeStorage,
+          );
+          accounts.write(configPath, config);
+        } catch {
+          return app.exit(2);
+        }
+      }
+      config.autoListen = false;
+      process.stdout.write("Inkling session ready\n");
+    }
     if (
       mac &&
       config.provider === "deepseek" &&
@@ -2920,7 +3120,13 @@ else
     ) {
       const secret = fs.readFileSync(0, "utf8").trim();
       if (secret && !/\s/.test(secret) && secret.length <= 4096) {
-        gatewaySpeechKey = secret;
+        if (gatewayTask() && activeVision().base === routes.gatewayLine("cdn"))
+          otherVisionKey = secret;
+        if (
+          accounts.currentVoice(config)?.host === "gateway" &&
+          (config.gatewayLine || "cdn") === "cdn"
+        )
+          gatewaySpeechKey = secret;
         config.autoListen = false;
       }
     }
@@ -2948,9 +3154,32 @@ else
     if (windows) overlay.setContentProtection(true);
     bar = windowFor("bar", {
       ...compact,
-      ...(mac ? { type: "panel" } : {}),
+      ...(mac ? { type: "panel", acceptFirstMouse: true } : {}),
     });
     if (windows) bar.setContentProtection(true);
+    // Keep editing shortcuts within the active settings panel.
+    if (mac)
+      bar.webContents.on("before-input-event", (event, input) => {
+        if (
+          !showingSettings ||
+          input.type !== "keyDown" ||
+          !input.meta ||
+          input.isComposing ||
+          input.alt ||
+          input.control ||
+          input.shift
+        )
+          return;
+        const action = new Map([
+          ["KeyV", "paste"],
+          ["KeyC", "copy"],
+          ["KeyX", "cut"],
+          ["KeyA", "selectAll"],
+        ]).get(input.code);
+        if (!action) return;
+        event.preventDefault();
+        bar.webContents[action]();
+      });
     visibility = new Visibility(bar, barFocused);
     position(compact.height);
     if (process.platform === "win32")
