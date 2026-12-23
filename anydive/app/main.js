@@ -9,7 +9,7 @@ const {
   session,
   powerMonitor,
   systemPreferences,
-  safeStorage,
+  safeStorage: electronStorage,
   clipboard,
   ClipboardItem,
   nativeImage,
@@ -106,6 +106,7 @@ const {
   Reobserve,
   actionGuard,
   inputReason,
+  watchKeyboard,
   clickPause,
   watchClicks,
   movementPause,
@@ -195,9 +196,47 @@ const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
 if (driver.hypr) app.commandLine.appendSwitch("ozone-platform", "x11");
 const { ControlHistory } = require("./control-history");
-let journal;
+let journal, conversation;
+const {
+  Conversation,
+  options: memoryOptions,
+} = require("./pilot/conversation");
+const idleClientMs = 90000;
+const memoryFile = () =>
+  path.join(app.getPath("userData"), "pilot-conversation.bin");
+function memorySettings() {
+  const settings = memoryOptions(config.conversation);
+  if (config.recordHistory === false) settings.restore = false;
+  return settings;
+}
+function clearConversation() {
+  if (conversation) conversation.clear();
+  else if (mac) {
+    for (const file of [memoryFile(), memoryFile() + ".tmp"])
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        console.warn("Could not remove conversation cache");
+      }
+  }
+}
+function conversationFor(key) {
+  const scope = require("node:crypto")
+    .createHash("sha256")
+    .update(JSON.stringify([visualRoute(), key || ""]))
+    .digest("hex");
+  if (conversation?.scope !== scope) {
+    conversation?.clear();
+    conversation = new Conversation({
+      scope,
+      settings: memorySettings(),
+      file: memoryFile(),
+      storage: safeStorage.scoped?.("conversation") ?? safeStorage,
+    });
+  }
+  return conversation;
+}
 const mac = process.platform === "darwin";
-const openingClause = mac ? require("./voice-prefix").openingClause : null;
 const windows = process.platform === "win32";
 const appTitle = "AnyDive";
 const supportsPilot = mac || windows;
@@ -315,6 +354,10 @@ let otherVisionKey = "",
   gatewaySpeechKey = "";
 const officialOpenAI = () =>
   provider() === "custom" && config.customBaseUrl === openAIBase;
+const safeStorage =
+  mac && app.isPackaged
+    ? require("./mac-vault").createVault(electronStorage)
+    : electronStorage;
 const keys = visionKeys(safeStorage);
 const windowsGateway = () =>
   windows && provider() === "custom" && !officialOpenAI();
@@ -656,15 +699,46 @@ ipcMain.handle("history", (event, operation) => {
     // Close even a warmed client, including its model memory, screenshots and response chain.
     stop();
     clearStats();
+    clearConversation();
+    journal.forget();
     if (operation === "clear") journal.clear();
   }
   if (typeof operation === "boolean") {
-    const next = { ...config, recordHistory: operation };
+    const next = {
+      ...config,
+      recordHistory: operation,
+      ...(!operation && {
+        conversation: { ...memorySettings(), restore: false },
+      }),
+    };
     fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
     config = next;
+    if (!operation) journal.forget();
     journal.enabled = operation;
+    if (!operation) {
+      if (conversation) conversation.configure(memorySettings());
+      else clearConversation();
+    }
   }
-  return journal.snapshot();
+  if (operation?.memory) {
+    const { minutes, summarize, restore } = operation.memory;
+    if (
+      ![30, 60].includes(minutes) ||
+      typeof summarize !== "boolean" ||
+      typeof restore !== "boolean" ||
+      (restore && (!journal.enabled || !journal.durable))
+    )
+      throw Error("Unavailable");
+    const next = { ...config, conversation: { minutes, summarize, restore } };
+    fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+    config = next;
+    if (conversation) conversation.configure(memorySettings());
+    else if (!restore) clearConversation();
+  }
+  return {
+    ...journal.snapshot(),
+    memory: conversation?.info() ?? memorySettings(),
+  };
 });
 function settings() {
   const creds = credentials(config);
@@ -710,6 +784,11 @@ function settings() {
     gatewayLine: config.gatewayLine || "cdn",
     pilotKeyReady: !!otherVisionKey,
     pilotAccounts: mac ? accounts.metadata(config) : [],
+    localKeysUnavailable:
+      mac &&
+      app.isPackaged &&
+      (!safeStorage.isEncryptionAvailable() ||
+        accounts.hasLegacyKeys(config, safeStorage)),
     customPilotVoice: config.customPilotVoice,
     customVoiceReady: !!customVoiceKey,
     gatewayVoices,
@@ -1025,6 +1104,12 @@ function finish(message) {
     globalShortcut.unregister("Escape");
     ui("release");
     clearIdleTaskTimer();
+    if (mac)
+      idleTimer = setTimeout(() => {
+        live?.close();
+        live = null;
+        taskStatus?.finish();
+      }, idleClientMs);
   }
 }
 const cursor = () =>
@@ -1066,7 +1151,9 @@ function arm() {
   // Carry the same click baseline into execution, even if the reply
   // arrives before the first timer tick.
   const clicks = watchClicks(driver);
+  const keyboard = mac && usingPilot() ? watchKeyboard(driver) : undefined;
   waitingInput = {
+    keyboard,
     motion: usesSmartMovement(mode) ? moved : undefined,
     clicks,
   };
@@ -1106,6 +1193,7 @@ function arm() {
       // Keep the original first input check clear of the submit keystroke.
       let reason =
         (clicks?.changed() && clickPause) ||
+        keyboard?.() ||
         (performance.now() - armed >= 40 && takeover());
       if (!reason && (waitingInput.movementAt || moved(current))) {
         // A move toward the bar looks like desktop takeover before focus
@@ -1637,10 +1725,28 @@ function windowsPilotDriver() {
     },
   };
 }
+function visualRoute() {
+  const vision = pilotProfile()
+    ? activeVision()
+    : { base: config.customBaseUrl, model: modelSettings(config)[provider()] };
+  return require("node:crypto")
+    .createHash("sha256")
+    .update(
+      JSON.stringify([provider(), vision.host, vision.base, vision.model]),
+    )
+    .digest("hex");
+}
 function pilotEnvironment(prepare) {
   return {
     options: config.pilot,
-    sample: (image) => sample(image),
+    sample,
+    ...(mac && {
+      visualSession: true,
+      voiceActive: () => voice,
+      transcribing: () => !!dictation?.group,
+      localModel: pilotProfile() && activeVision().host === "ollama",
+      clearCheckpoint: () => journal?.forget(),
+    }),
     displayRevision: () => displayRevision,
     capture: scoped()
       ? new WindowCapture(scope)
@@ -1771,11 +1877,23 @@ function connect(preparedKey) {
             macShortcuts: require("./mac-shortcuts").macShortcuts(shortcut),
           }),
           pilotEnv: {
-            audit() {
-              const row = journal?.current;
-              return row
-                ? (entry) => journal.event(row, entry, key)
-                : undefined;
+            ...(mac && { dialogue: conversationFor(key) }),
+            audit(text) {
+              // Local Whisper submits directly through the Pilot client.
+              const row =
+                journal?.current ??
+                (mac && voice && !dictation && client === live
+                  ? journal?.start(text, client.model, "voice", key, "Whisper")
+                  : undefined);
+              if (!row) return;
+              const audit = (entry) => journal.event(row, entry, key);
+              const route = visualRoute();
+              if (mac)
+                audit.memory = (kind, stats) =>
+                  journal?.memory(row, kind, stats);
+              audit.checkpoint = (state) =>
+                journal.remember(row, state, route, key);
+              return audit;
             },
             ...((mac || windows) && { correctionLimit: 3 }),
             ...(windows && {
@@ -1947,6 +2065,22 @@ ipcMain.handle("settings", () => {
   return current;
 });
 if (mac) {
+  ipcMain.handle("forgetAllKeys", (event) => {
+    checkBar(event);
+    const next = accounts.withoutKeys(config);
+    accounts.write(configPath, next);
+    config = next;
+    sessionKey =
+      otherVisionKey =
+      customVoiceKey =
+      deepSeekSpeechKey =
+      gatewaySpeechKey =
+        "";
+    stop();
+    clearConversation();
+    journal?.forget();
+    return settings();
+  });
   ipcMain.handle("forgetPilotKey", (event, scope) => {
     checkBar(event);
     const next = { ...config };
@@ -1959,6 +2093,10 @@ if (mac) {
     if (visual) otherVisionKey = sessionKey = "";
     if (speech) customVoiceKey = deepSeekSpeechKey = gatewaySpeechKey = "";
     if (visual || speech) stop();
+    if (visual) {
+      clearConversation();
+      journal?.forget();
+    }
     return settings();
   });
 }
@@ -2051,6 +2189,7 @@ ipcMain.handle("getKey", (_, id) => {
 });
 ipcMain.handle("save", (event, prefs) => {
   if (mac) checkBarSender(event);
+  const previousRoute = mac && usingPilot() ? visualRoute() : null;
   if (
     !supported(prefs.provider) ||
     (windows && prefs.pilotVision?.host === "ollama")
@@ -2300,6 +2439,14 @@ ipcMain.handle("save", (event, prefs) => {
   deepSeekSpeechKey = nextSpeechKey;
   gatewaySpeechKey = nextGatewayKey;
   stop("", sameConnection);
+  if (
+    mac &&
+    (prefs.remove ||
+      (previousRoute && (!usingPilot() || previousRoute !== visualRoute())))
+  ) {
+    clearConversation();
+    journal?.forget();
+  }
   preloadKey();
   return settings();
 });
@@ -2453,98 +2600,16 @@ ipcMain.handle("voice", async (_, automatic = false) => {
       await vad.close();
       return;
     }
-    let turn = 0;
     const model = custom?.model || speech.speechModel;
-    const canOpen = () =>
-      mac &&
-      client === live &&
-      voice &&
-      !busy &&
-      !reviewing() &&
-      executing === undefined &&
-      !scoped() &&
-      !previewing() &&
-      client.pilot &&
-      !client.pilot.pending &&
-      !client.pilot.run &&
-      config.earlyVoice !== false &&
-      usingPilot();
     const newVoiceRow = (text) =>
       pilotProfile()
         ? journal?.start(text, activeVision().model, "voice", speechKey, model)
         : undefined;
-    const early = (text, paused) => {
-      if (!canOpen()) return;
-      const command = openingClause(text, paused);
-      if (!command || (command.path && !fs.existsSync(command.path))) return;
-      const openedLabel = tr("Opened") + " · " + tr(command.name);
-      const row = newVoiceRow(text);
-      const token = epoch,
-        session = dictation,
-        generation = session.generation,
-        id = turn;
-      const current = () =>
-        dictation === session &&
-        session.generation === generation &&
-        turn === id &&
-        epoch === token &&
-        canOpen();
-      taskStatus?.start("Executing");
-      const opening = (async () => {
-        const start = performance.now();
-        let result = "interrupted";
-        try {
-          const info = command.path
-            ? command
-            : await app.getApplicationInfoForProtocol("https:");
-          if (!current()) return false;
-          if (
-            !info.path ||
-            !path.isAbsolute(info.path) ||
-            !info.path.endsWith(".app")
-          )
-            throw Error();
-          await launch({ path: info.path });
-          result = "executed";
-          if (!current()) return false;
-          client.pilot.clearSpeechFrame();
-          client.pilot.env.capture.fence();
-          client.pilot.log.push({ opened: command.name, completed: 1 });
-          client.pilot.log = client.pilot.log.slice(-12);
-          status(openedLabel + " · " + tr("Listening…"));
-          return true;
-        } catch {
-          result = "failed";
-          return false;
-        } finally {
-          if (current()) taskStatus?.finish(true);
-          journal?.event(row, {
-            state: result,
-            commands: "open " + command.name,
-            completed: result === "executed" ? 1 : 0,
-            requested: 1,
-            elapsed: Math.round(performance.now() - start),
-          });
-        }
-      })();
-      return { opening, current, row, openedLabel, name: command.name };
-    };
+    // Pilot only prepares the screen and connection at voice onset. All
+    // launches go through the same screenshot-driven task as typed commands.
     const callbacks = {
       onsetFrames: () => (speechTurn.protected ? 4 : 2),
       settleMs: () => (questions.pending ? 1000 : 700),
-      ...(mac &&
-      pilotProfile() &&
-      config.earlyVoice !== false &&
-      client.pilot &&
-      !scoped() &&
-      !previewing()
-        ? {
-            early: (...args) =>
-              questions.pending || speechTurn.candidate
-                ? undefined
-                : early(...args),
-          }
-        : {}),
       model: speech.speechModel,
       longSpeech: pilotProfile(),
       mergeMs: pilotProfile() ? 350 : undefined,
@@ -2553,7 +2618,6 @@ ipcMain.handle("voice", async (_, automatic = false) => {
       translate: tr,
       begin({ first }) {
         if (first) {
-          turn++;
           speechTurn.begin();
         }
         if (speechTurn.candidate || questions.pending) return;
@@ -2586,64 +2650,34 @@ ipcMain.handle("voice", async (_, automatic = false) => {
         }
       },
       level(p) {
-        if (busy) client.pilot?.candidate(p);
+        if (client === live && (busy || (mac && p >= 0.6)))
+          client.pilot?.candidate(p, busy);
         ui("level", p);
       },
       caption(text) {
         if (client === live && speechTurn.caption(text))
           ui("caption", { text, final: false });
       },
-      async final(text, metrics, earlyResult) {
+      async final(text, metrics) {
         if (client !== live || !voice) return;
         if (!speechTurn.final(text))
           return ui("caption", { text: "", final: false });
         ui("caption", { text, final: true });
         if (questions.pending) return answerQuestion(text);
-        if (!earlyResult) earlyResult = dictation?.cb.early?.(text, true);
-        if (!earlyResult) return void submit(text, metrics);
-        const { opening, current, row, openedLabel } = earlyResult;
-        const opened = await opening;
-        if (!current()) return;
-        journal?.voice(row, text, metrics, speechKey);
-        const finalCommand = openingClause(text, true);
-        const rest =
-          finalCommand?.name === earlyResult.name
-            ? finalCommand.rest
-            : undefined;
-        if (!opened || rest === undefined) {
-          const message = !opened
-            ? tr("Could not open the app.")
-            : openedLabel +
-              " · " +
-              tr("Please repeat the remaining instruction.");
-          journal?.finish(!opened ? "failed" : "paused", message, row);
-          return status(message);
-        }
-        if (!rest) {
-          journal?.finish("done", openedLabel, row);
-          return status(openedLabel);
-        }
-        void submit(rest, metrics, earlyResult);
+        void submit(text, metrics);
       },
-      async issue(text, metrics, problem, earlyResult) {
+      async issue(text, metrics, problem) {
         if (client !== live || !voice) return;
         if (speechTurn.candidate || questions.pending) {
           speechTurn.candidate = null;
           ui("caption", { text: "", final: false });
           return;
         }
-        const opened = earlyResult && (await earlyResult.opening);
-        if (earlyResult && !earlyResult.current()) return;
-        const row = earlyResult ? earlyResult.row : newVoiceRow(text);
+        const row = newVoiceRow(text);
         const message = [
-          opened ? earlyResult.openedLabel : "",
           problem?.part ? "#" + problem.part : "",
           tr(problem?.reason || "Empty or invalid transcript."),
-          tr(
-            opened
-              ? "Please repeat the remaining instruction."
-              : "Please repeat the full instruction.",
-          ),
+          tr("Please repeat the full instruction."),
         ]
           .filter(Boolean)
           .join(" ");
@@ -2748,6 +2782,13 @@ ipcMain.on("warm", async (event) => {
         return;
       client.pilot.wire.warm();
       clearIdleTaskTimer();
+      if (mac)
+        idleTimer = setTimeout(() => {
+          if (live === client && !busy && !voice) {
+            client.close();
+            live = null;
+          }
+        }, idleClientMs);
     } catch {}
     return;
   }
@@ -2773,7 +2814,7 @@ ipcMain.on("warm", async (event) => {
         candidate.close();
         live = null;
       }
-    }, 90000);
+    }, idleClientMs);
   } catch (e) {
     if (/Codex CLI/.test(e.message)) ui("reconnect");
   }
@@ -2791,18 +2832,32 @@ ipcMain.on("command", (event, input, id) => {
   if (questions.pending) return answerQuestion(input);
   return submit(input);
 });
-async function submit(input, voiceMetrics, earlyResult) {
+async function submit(input, voiceMetrics) {
   if (!input.trim()) return;
   if (windows && !live?.pilot?.pending && !suspended?.pending)
     ui("trace", null);
   const submitted = performance.now();
   const visual = visualInput();
+  let saved;
+  if (mac && /^(恢复上次任务|resume last task)[。.!！]?$/i.test(input.trim())) {
+    if (busy || !usingPilot() || previewing() || !journal)
+      return status(tr("No task is paused."));
+    if (!live?.pilot?.pending) {
+      const token = epoch;
+      await journal.ready;
+      if (epoch !== token || busy || !usingPilot() || previewing()) return;
+      saved = journal.recovery(visualRoute());
+      if (!saved) return status(tr("No task is paused."));
+    }
+    input = "resume";
+  }
   const step = !visual && shortcuts.match(input, config.language);
   const target = !visual && !step && pointTarget(input, config.language);
   if (!step && !configured() && !target) {
     ui("setup", input);
     return;
   }
+  live?.pilot?.dialogue?.cancelBackground("preempted");
   if (live?.pilot && !busy && !live.pilot.run) cancel();
   else if (live) live.interrupt();
   else cancel();
@@ -2814,24 +2869,21 @@ async function submit(input, voiceMetrics, earlyResult) {
   taskStatus?.start(step ? "Executing" : "Working");
   ui("busy", true);
   try {
-    if (
-      journal &&
-      (pilotProfile() || (windows && usingPilot())) &&
-      !earlyResult
-    ) {
+    if (journal && (pilotProfile() || usingPilot())) {
+      const historyKey = apiKey() || "";
       const row = journal.start(
-        input,
+        saved?.updates.at(-1)?.text ?? input,
         pilotProfile()
           ? activeVision().model
           : modelSettings(config)[provider()],
         voiceMetrics ? "voice" : "text",
-        apiKey() || "",
+        historyKey,
         voiceMetrics
           ? config.customPilotVoice?.model ||
               configuredSpeech(config).speechModel
           : "",
       );
-      journal.voice(row, input, voiceMetrics);
+      journal.voice(row, input, voiceMetrics, historyKey);
     }
     if (scoped()) {
       checkScope();
@@ -2866,6 +2918,11 @@ async function submit(input, voiceMetrics, earlyResult) {
       const loading = performance.now();
       const client = await acquire(token);
       if (!client || token !== epoch || live !== client) return;
+      if (
+        saved &&
+        (visualRoute() !== saved.route || !client.pilot?.restore(saved))
+      )
+        return finish(tr("No task is paused."));
       if (client.pilot) {
         client.pilot.env.voiceMetrics = voiceMetrics;
         client.pilot.env.submitted = submitted;
@@ -3058,6 +3115,19 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
+    if (mac) {
+      try {
+        const migrated = accounts.migrate(config, safeStorage);
+        if (migrated !== config) {
+          accounts.write(configPath, migrated);
+          config = migrated;
+        }
+      } catch {
+        console.warn(
+          "Saved credentials could not be migrated. Original settings retained.",
+        );
+      }
+    }
     sessionKey = safeReadKey("deepseek", config, safeStorage) || "";
     if (windows) delete config.dryRun;
     // Do not auto-connect an imported local-service or Apple speech profile.
@@ -3076,12 +3146,27 @@ else
         deepseekRealtime: false,
       };
     }
-    if (supportsPilot)
+    if (supportsPilot) {
       journal = new ControlHistory(
         path.join(path.dirname(configPath), "control-history.bin"),
-        safeStorage,
+        safeStorage.scoped?.("history") ?? safeStorage,
         config.recordHistory !== false,
       );
+      if (safeStorage.endMigration) {
+        // Resolve all legacy reads at startup, never during a desktop action.
+        await journal.ready;
+        try {
+          if (memorySettings().restore)
+            await require("./mac-vault").migrateSnapshot(
+              memoryFile(),
+              safeStorage.scoped("conversation"),
+            );
+        } catch {
+          console.warn("Previous conversation retained but unavailable.");
+        }
+        safeStorage.endMigration();
+      }
+    }
     restorePilotKeys();
     // A private pipe is session-only unless the local user explicitly opts in.
     if (
@@ -3261,11 +3346,21 @@ else
   });
 let savingHistory = false;
 app.on("before-quit", (event) => {
-  if (savingHistory || !journal?.durable || !journal.rows.length) return;
+  if (savingHistory) return;
+  const flushHistory = journal?.durable && journal.rows.length;
+  if (!flushHistory && !conversation?.settings.restore) return;
   event.preventDefault();
   savingHistory = true;
+  live?.pilot?.pause();
+  conversation?.cancelBackground();
   journal?.finish("interrupted");
-  Promise.race([journal.flush(), delay(1200)]).finally(() => app.quit());
+  Promise.race([
+    Promise.allSettled([
+      flushHistory && journal.flush(),
+      conversation?.writing,
+    ]),
+    delay(1200),
+  ]).finally(() => app.quit());
 });
 app.on("will-quit", () => {
   cleanup();

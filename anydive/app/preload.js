@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("anydive", {
         "gatewayModels",
         "pilotCatalog",
         "forgetPilotKey",
+        "forgetAllKeys",
         "checkPilotVoice",
         "permissions",
         "testScreen",

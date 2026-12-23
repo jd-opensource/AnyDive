@@ -10,6 +10,9 @@ function bridge() {
       start: lib.func("void anydive_start(uint32_t)"),
       stop: lib.func("void anydive_stop(void)"),
       time: lib.func("double anydive_time(void)"),
+      pair: lib.func(
+        "int anydive_pair(uint32_t, double, int, int, int, int, void *, int)",
+      ),
       read: lib.func(
         "int anydive_read(uint32_t, double, int, int, int, int, void *, int)",
       ),
@@ -51,12 +54,13 @@ class Capture {
     signal.throwIfAborted();
     const d = this.display,
       started = performance.now();
-    const { x = 0, y = 0, w = 0, h = 0 } = region || {};
+    const pair = !!detail?.w && !!this.api?.pair;
+    const { x = 0, y = 0, w = 0, h = 0 } = (pair ? detail : region) || {};
     if (this.api) {
       const data = Buffer.allocUnsafe((w ? 24 : 4) * 1024 * 1024);
       const fence = this.after;
       const count = await new Promise((resolve, reject) =>
-        this.api.read.async(
+        (pair ? this.api.pair : this.api.read).async(
           d.id,
           fence,
           x,
@@ -69,10 +73,20 @@ class Capture {
         ),
       );
       signal.throwIfAborted();
-      if (count > 0 && count <= data.length - 16) {
+      const offset = pair ? 20 : 16;
+      const split = pair && count > 0 ? data.readUInt32LE(16) : count;
+      if (
+        count > 0 &&
+        count <= data.length - offset &&
+        split > 0 &&
+        (!pair || split < count)
+      ) {
         const age = this.api.time() - data.readDoubleLE(0);
         return {
-          url: jpeg(data.subarray(16, 16 + count)),
+          url: jpeg(data.subarray(offset, offset + split)),
+          ...(pair && {
+            cropUrl: jpeg(data.subarray(offset + split, offset + count)),
+          }),
           age,
           encode: data.readDoubleLE(8),
           source: "stream",
@@ -144,7 +158,7 @@ class Capture {
     const full = await this.image(
       null,
       signal,
-      this.api ? null : region,
+      this.api && !this.api.pair ? null : region,
       analyze,
     );
     const images = [full.url];

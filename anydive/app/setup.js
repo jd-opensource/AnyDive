@@ -181,6 +181,7 @@ function buttons() {
 }
 function tabs(name) {
   page = name;
+  if (name === "Connection") pilotAccountsUI.localKeys();
   $("historyPage").hidden = name !== "History";
   $("tabHistory").setAttribute("aria-pressed", String(name === "History"));
   if (name === "History") showControlHistory();
@@ -808,18 +809,15 @@ function renderPilotModels() {
   $("gatewayVoiceKeyRow").hidden = macPilot()
     ? !gatewaySelected()
     : !needsGateway();
-  $("rateRow").hidden =
-    $("earlyRow").hidden =
-    $("pilotRead").hidden =
-      !realtimeSpeech();
-  if (prefs.platform === "win32") $("earlyRow").hidden = true;
+  $("rateRow").hidden = $("pilotRead").hidden = !realtimeSpeech();
+  $("earlyRow").hidden = true; // Pilot never launches an app via a native shortcut.
   $("earlyLabel").textContent = zh
     ? "控制模式下，听清首句就打开浏览器、日历、备忘录或计算器"
     : "Open a browser, Calendar, Notes or Calculator on a clear first clause in Control mode";
   $("pilotExtrasLabel").textContent = realtimeSpeech()
     ? zh
-      ? "语音、提前执行与朗读"
-      : "Voice, early actions & playback"
+      ? "语音与朗读"
+      : "Voice & playback"
     : tr("Command language");
   if (prefs.platform === "win32" && realtimeSpeech())
     $("pilotExtrasLabel").textContent = zh ? "语音与朗读" : "Voice & playback";

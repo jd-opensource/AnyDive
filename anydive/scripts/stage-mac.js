@@ -18,6 +18,19 @@ function cleanBuildPaths(file) {
   if (file.endsWith(".wasm") && !WebAssembly.validate(data))
     throw Error("Invalid WebAssembly module");
   fs.writeFileSync(file, data);
+  // Removing build paths invalidates the staged Mach-O signature. The
+  // speech ABI check loads this module before the final app signing pass.
+  if (file.endsWith(".node")) {
+    const { execFileSync } = require("node:child_process");
+    execFileSync("/usr/bin/codesign", [
+      "--force",
+      "--sign",
+      "-",
+      "--timestamp=none",
+      file,
+    ]);
+    execFileSync("/usr/bin/codesign", ["--verify", "--strict", file]);
+  }
 }
 
 module.exports = (build) => {

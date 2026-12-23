@@ -19,6 +19,9 @@ const slots = {
   routerlive: "routerSecret",
   gemini: "geminiSecret",
 };
+const credentialSlots = [...new Set(Object.values(slots))];
+const credentialStorage = (storage, slot) =>
+  storage.scoped?.("provider/" + slot) ?? storage;
 const variables = {
   deepseek: "DEEPSEEK_API_KEY",
   api: "OPENAI_API_KEY",
@@ -105,7 +108,9 @@ function readKey(id, config, storage, env = process.env) {
   if (variable) return env[variable];
   const value = config[slots[id]];
   if (!value) return "";
-  const secret = storage.decryptString(Buffer.from(value, "base64"));
+  const secret = credentialStorage(storage, slots[id]).decryptString(
+    Buffer.from(value, "base64"),
+  );
   return boundKey(id, config, secret);
 }
 function safeReadKey(id, config, storage, env = process.env) {
@@ -153,9 +158,10 @@ function visionKeys(storage, env = process.env) {
     current = entry;
     entry.promise = (async () => {
       try {
-        const { result } = await storage.decryptStringAsync(
-          Buffer.from(value, "base64"),
-        );
+        const { result } = await credentialStorage(
+          storage,
+          slots.custom,
+        ).decryptStringAsync(Buffer.from(value, "base64"));
         if (entry !== current) throw Error("Cancelled");
         expiry = setTimeout(clear, 90000);
         expiry.unref();
@@ -267,7 +273,9 @@ function saveConfig(config, prefs, storage, env = process.env) {
           : id === "deepseek"
             ? next.deepseekBaseUrl + "\n" + key
             : key;
-      next[slot] = storage.encryptString(secret).toString("base64");
+      next[slot] = credentialStorage(storage, slot)
+        .encryptString(secret)
+        .toString("base64");
     }
     if (
       id !== "custom" &&
@@ -315,6 +323,8 @@ function routerModels(data) {
     );
 }
 module.exports = {
+  credentialStorage,
+  credentialSlots,
   deepSeekVoiceKey,
   availableKey,
   modelSettings,

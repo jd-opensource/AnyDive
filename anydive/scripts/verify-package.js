@@ -17,7 +17,7 @@ module.exports = async ({
         )
       : join(appOutDir, "resources");
   if (electronPlatformName === "darwin") {
-    for (const name of ["Screen", "Speech"]) {
+    for (const name of ["Screen", "Speech", "Vault"]) {
       require("node:child_process").execFileSync(
         "xcrun",
         [

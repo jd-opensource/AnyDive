@@ -126,7 +126,16 @@ class StreamFault extends Error {
   }
 }
 
-async function read(res, signal, onText, label, onUsage, onToolDelta) {
+async function read(
+  res,
+  signal,
+  onText,
+  label,
+  onUsage,
+  onToolDelta,
+  normalizeUnused,
+  onBytes,
+) {
   if (
     !/^\s*text\/event-stream\s*(?:;|$)/i.test(
       res.headers?.get?.("content-type") ?? "",
@@ -205,6 +214,7 @@ async function read(res, signal, onText, label, onUsage, onToolDelta) {
       onUsage,
       onToolDelta,
       normalize,
+      onBytes,
     );
   } catch (error) {
     signal.throwIfAborted();

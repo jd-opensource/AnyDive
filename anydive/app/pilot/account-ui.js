@@ -150,7 +150,10 @@ const pilotAccountsUI = (() => {
       remember.checked = row?.remember !== false;
       delete del.dataset.confirm;
     }
-    $(role + "RememberText").textContent = word("记住密钥", "Remember key");
+    $(role + "RememberText").textContent = word(
+      "本机加密保存",
+      "Save on this Mac",
+    );
     del.hidden = !row?.saved;
     del.textContent =
       del.dataset.confirm === scope
@@ -206,5 +209,82 @@ const pilotAccountsUI = (() => {
       button.disabled = false;
     }
   }
-  return { reset, restore, current, render, has, changed };
+  function localKeys() {
+    const el = $("localKeys");
+    el.hidden = prefs.platform !== "darwin";
+    if (el.hidden) return;
+    const button = $("forgetAllKeys"),
+      confirm = $("removeAllKeys"),
+      cancel = $("keepKeys");
+    const note = $("localKeysNote");
+    $("localKeysTitle").textContent = word("本机密钥", "Keys on this Mac");
+    button.textContent = word("清空所有密钥", "Clear all keys");
+    confirm.textContent = word("确认清空", "Clear all keys");
+    cancel.textContent = word("取消", "Cancel");
+    function renderChoice(ask = false) {
+      button.hidden = ask;
+      $("confirmKeyRemoval").hidden = !ask;
+      note.textContent = ask
+        ? word(
+            "将移除所有已保存和本次使用的 API 密钥，清除当前会话记忆，关闭自动监听。保留接口设置和控制记录。此操作无法撤销。",
+            "Remove saved and session API keys, clear current conversation memory and turn off auto-listening? Endpoints and control history are kept. This cannot be undone.",
+          )
+        : prefs.localKeysUnavailable
+          ? word(
+              "部分本机密钥暂时无法读取。原密文已保留。请在钥匙串解锁后重新打开 AnyDive。",
+              "Some keys are unavailable. Encrypted data has been retained. Reopen AnyDive after unlocking the login keychain.",
+            )
+          : word(
+              "默认在本机加密保存。清空不影响环境变量和订阅登录。",
+              "Keys are encrypted on this Mac by default. Clearing them leaves environment variables and subscription sign-ins alone.",
+            );
+    }
+    button.onclick = () => {
+      renderChoice(true);
+      resizeBar();
+      cancel.focus();
+    };
+    cancel.onclick = () => {
+      renderChoice();
+      resizeBar();
+      button.focus();
+    };
+    confirm.onclick = async () => {
+      confirm.disabled = cancel.disabled = true;
+      let cleared = false;
+      try {
+        prefs = await anydive.invoke("forgetAllKeys");
+        cleared = true;
+        for (const id of [
+          "key",
+          "pilotKey",
+          "deepseekSpeechKey",
+          "gatewaySpeechKey",
+          "customPilotKey",
+        ])
+          $(id).value = "";
+        $("autoListen").checked = false;
+        remove = false;
+        clearPilotCheck();
+        if (macPilot()) {
+          reset();
+          renderPilotModels();
+        } else await loadProvider(false, false, true);
+        refresh();
+      } catch (e) {
+        warning(message(e));
+      } finally {
+        confirm.disabled = cancel.disabled = false;
+        renderChoice();
+        if (cleared)
+          note.textContent = word(
+            "本机 API 密钥已清空。",
+            "Local API keys cleared.",
+          );
+        resizeBar();
+      }
+    };
+    renderChoice();
+  }
+  return { reset, restore, current, render, has, changed, localKeys };
 })();

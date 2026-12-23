@@ -293,8 +293,11 @@ function parseAll(input, platform = process.platform) {
           "paste",
         ].includes(s.action),
       )
-    )
+    ) {
+      if (last.ms > 250)
+        Object.defineProperty(last, "observeBudget", { value: last.ms });
       last.ms = Math.min(last.ms, 250);
+    }
   }
   return { steps, startMenu };
 }

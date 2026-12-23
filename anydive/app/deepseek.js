@@ -79,7 +79,11 @@ class DeepSeekTransport extends require("./windows/chat").ChatTransport {
       const { strict, ...fn } = request.tools[0].function;
       request.tools[0].function = fn;
     }
-    this.inkling?.configure(request, base?.inklingFallback);
+    if (base?.memoryOnly) {
+      // No desktop policy or tool deltas for an idle, text-only summary.
+      request.stream = false;
+      delete request.stream_options;
+    } else this.inkling?.configure(request, base?.inklingFallback);
   }
   feed(call, stream, times, start, status) {
     if (stream.blocked || !call.id.trim() || call.function.name !== "desktop")
