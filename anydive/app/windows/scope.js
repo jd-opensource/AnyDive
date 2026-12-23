@@ -118,11 +118,14 @@ class WindowScope {
   async image(signal, detail = false) {
     const target = this.target,
       b = this.check();
-    const image = await this.thumbnail(target, b, detail);
-    signal?.throwIfAborted();
-    if (target !== this.target) unavailable();
-    this.check();
-    return image;
+    try {
+      return await this.thumbnail(target, b, detail);
+    } finally {
+      // A failed capture can also take seconds. Cancellation or a real
+      // target change during that wait takes precedence over an empty frame.
+      signal?.throwIfAborted();
+      if (target !== this.target || !same(b, this.check())) unavailable();
+    }
   }
   async thumbnail(target, b, detail = false) {
     const scale = Math.min(
@@ -137,9 +140,21 @@ class WindowScope {
       types: ["window"],
       thumbnailSize: size,
     });
-    const image = sources.find((s) => s.id === target.source)?.thumbnail;
-    if (!image || image.isEmpty()) unavailable();
-    const { width, height } = image.getSize();
+    const source = sources.find((s) => s.id === target.source);
+    if (!source) unavailable();
+    const image = source.thumbnail;
+    const { width, height } = image?.getSize() ?? {};
+    if (
+      !image ||
+      image.isEmpty() ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    )
+      throw Error(
+        "Windows returned an empty image of the selected window. Keep it visible and resume.",
+      );
     if (Math.abs((width * b.height) / (height * b.width) - 1) > 0.03)
       unavailable();
     return image;
@@ -155,29 +170,14 @@ class WindowCapture extends Capture {
   displays() {
     return [{ id: this.scope.target.handle, bounds: this.scope.check() }];
   }
-  async image(region, signal) {
+  async snapshot(high, signal) {
+    return this.scope.image(signal, high);
+  }
+  async image(region, signal, detail, analyze) {
     signal.throwIfAborted();
     const start = performance.now();
-    let img = await this.scope.image(signal, !!region?.w);
-    if (region?.w) {
-      const { width, height } = img.getSize();
-      const { x, y, w, h } = region;
-      img = img.crop({
-        x: Math.floor((x * width) / 1000),
-        y: Math.floor((y * height) / 1000),
-        width: Math.max(1, Math.floor((w * width) / 1000)),
-        height: Math.max(1, Math.floor((h * height) / 1000)),
-      });
-    }
-    const t = performance.now();
-    const url = "data:image/jpeg;base64," + img.toJPEG(88).toString("base64");
-    return {
-      url,
-      source: "window",
-      size: img.getSize(),
-      age: performance.now() - start,
-      encode: performance.now() - t,
-    };
+    const img = await this.snapshot(!!region?.w || !!detail?.w, signal);
+    return this.encode(img, region, detail, analyze, start, "window");
   }
 }
 function validateScope(steps) {

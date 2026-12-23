@@ -331,6 +331,112 @@ function chatFixture(...outputs) {
   );
   return { ...f, trace, requests: messages };
 }
+test("Windows shares passive screen-change evidence with the next model decision", async () => {
+  const f = chatFixture(
+    "observe 20",
+    "observe 20",
+    "observe 20",
+    'done "checked"',
+  );
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    sample: (image) => {
+      const frame = Number(image.slice("frame-".length));
+      return new Uint8Array(96 * 60).fill(frame >= 3 ? 80 : 0);
+    },
+  });
+  await f.pilot.ask("Check the page and continue when it changes");
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.requests.length, 4);
+  const state = (index) => JSON.parse(f.requests[index][1].content);
+  for (const [index, expected] of [
+    [
+      1,
+      { afterFrame: 2, consecutiveNoObviousChange: 1, meanPixelDifference: 0 },
+    ],
+    [
+      2,
+      { afterFrame: 3, consecutiveNoObviousChange: 0, meanPixelDifference: 80 },
+    ],
+    [
+      3,
+      { afterFrame: 4, consecutiveNoObviousChange: 1, meanPixelDifference: 0 },
+    ],
+  ]) {
+    const progress = state(index).screenProgress;
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.keys(expected).map((key) => [key, progress[key]]),
+      ),
+      expected,
+    );
+    assert(progress.lastPassiveActionDurationMs > 0);
+    assert(
+      progress.comparisonIntervalMs >= progress.lastPassiveActionDurationMs,
+    );
+    assert.equal(
+      progress.totalPassiveActionDurationMs,
+      progress.consecutiveNoObviousChange
+        ? progress.lastPassiveActionDurationMs
+        : 0,
+    );
+    assert.equal(
+      progress.totalLowDifferenceComparisonIntervalMs,
+      progress.consecutiveNoObviousChange ? progress.comparisonIntervalMs : 0,
+    );
+    assert.equal(progress.noObviousChange, index !== 2);
+  }
+  const traced = new Map();
+  for (const row of f.trace)
+    if (row.screenProgress)
+      traced.set(row.frame, row.screenProgress.consecutiveNoObviousChange);
+  assert.deepEqual([...traced.values()], [1, 0, 1]);
+  assert.deepEqual(f.ctx.events, []);
+});
+test("Windows accumulates consecutive low-difference passive intervals", async () => {
+  const f = chatFixture("observe 20", "observe 20", 'done "checked"');
+  let frameTime = 1000;
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    sample: () => new Uint8Array(96 * 60).fill(0),
+  });
+  f.pilot.env.capture.frame = async () => ({
+    images: ["static-frame"],
+    meta: { frameTime: (frameTime += 250) },
+  });
+  await f.pilot.ask("Wait for the page to change");
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.requests.length, 3);
+  const first = JSON.parse(f.requests[1][1].content).screenProgress;
+  const second = JSON.parse(f.requests[2][1].content).screenProgress;
+  assert.equal(first.consecutiveNoObviousChange, 1);
+  assert.equal(second.consecutiveNoObviousChange, 2);
+  assert.equal(
+    second.totalPassiveActionDurationMs,
+    first.lastPassiveActionDurationMs + second.lastPassiveActionDurationMs,
+  );
+  assert.equal(
+    second.totalLowDifferenceComparisonIntervalMs,
+    first.comparisonIntervalMs + second.comparisonIntervalMs,
+  );
+});
+test("Windows passive comparison uses the captured frame timestamp", async () => {
+  const f = chatFixture("observe 20", 'done "checked"');
+  let frame = 0;
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    sample: () => new Uint8Array(96 * 60).fill(0),
+  });
+  f.pilot.env.capture.frame = async () => ({
+    images: ["timed-frame"],
+    meta: { frameTime: (frame += 1) === 1 ? 1000 : 1250 },
+  });
+  await f.pilot.ask("Wait for the page to change");
+  assert.deepEqual(f.errors, []);
+  const progress = JSON.parse(f.requests[1][1].content).screenProgress;
+  assert.equal(progress.comparisonIntervalMs, 250);
+  assert(progress.comparisonIntervalMs >= progress.lastPassiveActionDurationMs);
+});
 test("Windows DeepSeek and Kimi use current centers and inspect focus before more input", async () => {
   for (const model of [
     "deepseek/deepseek-v4.1-flash-1214",
@@ -361,6 +467,66 @@ test("Windows DeepSeek and Kimi use current centers and inspect focus before mor
     assert.match(f.requests[1][1].content, /Stopped after the click/);
   }
 });
+test("Windows retains the original request when focus is denied before frame one", async () => {
+  const f = chatFixture('done "ok"');
+  const pauses = [];
+  let attempts = 0;
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    activateTarget: async () => {
+      if (!attempts++) throw Error("Focus unavailable");
+    },
+    recover: (message) => pauses.push(message),
+  });
+  await f.pilot.ask("Find the current version");
+  assert.deepEqual(pauses, ["Focus unavailable"]);
+  assert(f.pilot.pending);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.ctx.events.length, 0);
+  await f.pilot.ask("continue");
+  assert.equal(attempts, 2);
+  assert.equal(
+    JSON.parse(f.requests[0][1].content).request,
+    "Find the current version",
+  );
+  assert(!f.pilot.pending);
+});
+
+test("Visual click rechecks local pixels and withholds stale or unstable targets", async () => {
+  for (const repeats of [1, 3]) {
+    const f = chatFixture(
+      ...Array(repeats).fill("click 20,20"),
+      'done "changed"',
+    );
+    f.pilot.c.model = "deepseek-flash";
+    const pauses = [];
+    const sample = Buffer.alloc(320 * 200 * 4);
+    const fresh = { sample, centers: [[40, 40]] };
+    Object.assign(f.pilot.env, {
+      platform: "win32",
+      foreground: () => 1,
+      analyzeView: (image) => image,
+      recover: (message) => pauses.push(message),
+    });
+    f.pilot.env.capture.frame = async () => ({
+      meta: {},
+      images: ["stub"],
+      analysis: { centers: [[20, 20]], sample },
+    });
+    f.pilot.env.capture.snapshot = async () => fresh;
+    await f.pilot.ask("Select");
+    assert.deepEqual(f.errors, []);
+    assert(!f.ctx.events.some(([op]) => op === "click"));
+    assert.match(f.requests[1][1].content, /Visual target changed/);
+    assert.equal(f.requests[0][2].content[0].text.includes("sample"), false);
+    if (repeats === 3) {
+      assert.equal(f.requests.length, 3);
+      assert.match(pauses[0], /target keeps changing/);
+      assert(f.pilot.pending);
+    }
+  }
+});
+
 test("Windows assisted clicks with a stale foreground are withheld", async () => {
   const f = chatFixture("click 20,20", 'done "changed"');
   f.pilot.c.model = "deepseek-flash";
@@ -377,6 +543,41 @@ test("Windows assisted clicks with a stale foreground are withheld", async () =>
   assert.deepEqual(f.errors, []);
   assert(!f.ctx.events.some(([name]) => name === "click"));
   assert.equal(f.requests.length, 2);
+  assert.match(f.requests[1][1].content, /Foreground window changed/);
+});
+test("Beta reobserves instead of clicking a stale control in the same window", async () => {
+  for (const updated of [[], [["Button", 40, 40]], [["Edit", 20, 20]]]) {
+    const f = chatFixture("click 20,20", 'done "moved"');
+    f.pilot.c.model = "deepseek-flash";
+    let calls = 0;
+    Object.assign(f.pilot.env, {
+      platform: "win32",
+      beta: true,
+      foreground: () => 1,
+      controlHints: async () =>
+        ++calls === 1 ? [["Button", 20, 20]] : updated,
+    });
+    await f.pilot.ask("Click");
+    assert.deepEqual(f.errors, []);
+    assert(!f.ctx.events.some(([op]) => op === "click"));
+    assert.match(f.requests[1][1].content, /Control center changed/);
+  }
+});
+test("Assisted clicks stay guarded when a window switch leaves no control centers", async () => {
+  const f = chatFixture("click 20,20", 'done "changed"');
+  f.pilot.c.model = "deepseek-flash";
+  let handle = 1;
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    foreground: () => handle,
+    controlHints: async () => {
+      handle = 2;
+      return [];
+    },
+  });
+  await f.pilot.ask("Select");
+  assert.deepEqual(f.errors, []);
+  assert(!f.ctx.events.some(([name]) => name === "click"));
   assert.match(f.requests[1][1].content, /Foreground window changed/);
 });
 test("Assisted click checks window bounds again after inference", async () => {
@@ -433,6 +634,132 @@ test("Windows authentication errors pause without retry; cancel removes the chec
   await f.pilot.ask("cancel");
   assert.equal(f.pilot.suspendedTask(), undefined);
 });
+test("Windows deduplicates tool calls across resume but accepts reused IDs on a fresh task", async () => {
+  const f = setup([
+    batch(1, "press enter"),
+    batch(1, "press enter"),
+    batch(1, "press enter"),
+    batch(1, 'done "after cancel"'),
+    batch(1, 'done "new task"'),
+  ]);
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    recover: (message) => f.errors.push(message),
+  });
+  await f.pilot.ask("submit");
+  await f.pilot.ask("continue");
+  assert.equal(f.errors.length, 2);
+  assert(f.errors.every((e) => /Duplicate/.test(e)));
+  assert.deepEqual(f.ctx.events, [["key", "enter"]]);
+  await f.pilot.ask("cancel");
+  await f.pilot.ask("read");
+  await f.pilot.ask("read another");
+  assert.deepEqual(f.messages.slice(-2), ["after cancel", "new task"]);
+  assert.equal(f.errors.length, 2);
+});
+test("Windows lock snapshot preserves an in-flight Enter once, even after history rolls over", async () => {
+  const f = setup([batch(1, "press enter\npress tab")]);
+  f.pilot.env.platform = "win32";
+  const sent = Promise.withResolvers();
+  f.ctx.driver.press = (key) => {
+    f.ctx.events.push(key);
+    sent.resolve();
+  };
+  const first = f.pilot.ask("submit once");
+  await sent.promise;
+  const saved = f.pilot.suspendedTask(true);
+  assert.deepEqual(saved, f.pilot.suspendedTask(true));
+  assert.equal(f.pilot.progress, 0);
+  f.pilot.close();
+  await first;
+  assert.equal(saved.progress, 1);
+  assert.equal(saved.log[0].completed, 1);
+  assert.equal(saved.log[0].remaining, 1);
+  assert.equal(saved.log[0].interrupted, true);
+  assert.deepEqual(f.ctx.events, ["enter"]);
+  const g = setup([
+    ...Array.from({ length: 12 }, (_, i) => batch(i + 2, "inspect")),
+    batch(14, 'done "checked"'),
+  ]);
+  g.pilot.env.platform = "win32";
+  g.pilot.restoreTask(saved);
+  await g.pilot.ask("continue");
+  assert.equal(JSON.parse(g.requests[0][1][0].content).completedSteps, 1);
+  const final = JSON.parse(g.requests.at(-1)[1][0].content);
+  assert.equal(final.cumulativeInputs.enter.count, 1);
+  assert.deepEqual(final.earlierActions, [
+    { frame: 1, actions: ["press enter"], interrupted: true },
+  ]);
+  assert.deepEqual(g.ctx.events, []);
+  assert.deepEqual(g.errors, []);
+});
+test("Windows immediate correction carries partial text progress without counting the unsent tail", async () => {
+  const f = setup([
+    batch(1, 'press tab\ntype "' + "x".repeat(150) + '"\npress enter'),
+    batch(2, 'done "paused"'),
+  ]);
+  f.pilot.env.platform = "win32";
+  const typed = Promise.withResolvers();
+  f.ctx.driver.type = (value) => {
+    f.ctx.events.push(["type", value.length]);
+    typed.resolve();
+  };
+  const first = f.pilot.ask("write");
+  await typed.promise;
+  f.pilot.pause();
+  await f.pilot.ask("do not submit");
+  await first;
+  const next = JSON.parse(f.requests[1][1][0].content);
+  assert.equal(next.request, "write\nUser update: do not submit");
+  assert.equal(next.completedSteps, 1);
+  assert.equal(next.history[0].remaining, 2);
+  assert.equal(next.history[0].partialCharacters, 60);
+  assert.equal(next.history[0].interrupted, true);
+  assert.equal(f.pilot.progress, 1);
+  assert.deepEqual(f.pilot.taskMemory.edits, [
+    {
+      frame: 1,
+      actions: ["press tab"],
+      partialCharacters: 60,
+      interrupted: true,
+    },
+  ]);
+  assert.deepEqual(f.ctx.events, [
+    ["key", "tab"],
+    ["type", 60],
+  ]);
+  assert.deepEqual(f.errors, []);
+});
+test("Windows superseded streams retain progress and never poison a fresh task's call IDs", async () => {
+  const f = setup([batch(2, 'done "paused"'), batch(1, 'done "new task"')]);
+  f.pilot.env.platform = "win32";
+  const ready = Promise.withResolvers(),
+    late = Promise.withResolvers();
+  const send = f.pilot.wire.send;
+  f.pilot.wire.send = async (...args) => {
+    const stream = args.at(-1);
+    stream.feed("id1", "scroll -10\n");
+    await stream.queue;
+    ready.resolve();
+    return late.promise;
+  };
+  const first = f.pilot.ask("read");
+  await ready.promise;
+  assert(f.pilot.suspendedTask(true).seen.has("id1"));
+  f.pilot.wire.send = send;
+  await f.pilot.ask("keep still");
+  assert.equal(JSON.parse(f.requests[0][1][0].content).completedSteps, 1);
+  await f.pilot.ask("cancel");
+  f.pilot.wire.send = async (...args) => {
+    late.resolve(batch(1, "scroll -10\npress enter"));
+    await first;
+    return send(...args);
+  };
+  await f.pilot.ask("next");
+  assert.equal(f.messages.at(-1), "new task");
+  assert.deepEqual(f.ctx.events, [["scroll", -10, 0]]);
+  assert.deepEqual(f.errors, []);
+});
 test("Windows compact progress survives long runs without retaining old typed text", async () => {
   const f = chatFixture(
     'type "sensitive"',
@@ -445,6 +772,113 @@ test("Windows compact progress survives long runs without retaining old typed te
   assert.deepEqual(state.earlierActions, [{ frame: 1, actions: ["type"] }]);
   assert(!JSON.stringify(state).includes("sensitive"));
   assert.equal(state.history.length, 12);
+});
+test("Windows keeps an acknowledged correction across questions, retries and a settings round trip", async () => {
+  const reply = (content) =>
+    Response.json({ choices: [{ message: { content } }] });
+  const f = chatFixture(
+    reply("Which folder should I use?"),
+    new Response("", { status: 401 }),
+    new Response("", { status: 503 }),
+    reply("收到。"),
+    reply("当前是记事本。"),
+    reply("Which folder should I use?"),
+    ...Array(15).fill("inspect"),
+    'done "已检查"',
+  );
+  const answers = ["April", "June"];
+  f.pilot.c.askUser = async () => answers.shift();
+  const paused = [];
+  Object.assign(f.pilot.env, {
+    platform: "win32",
+    recover: (m) => paused.push(m),
+  });
+  await f.pilot.ask("把汇总放好");
+  assert.match(paused[0], /401/);
+  await f.pilot.ask("只准备草稿，不要发送");
+  await f.pilot.ask("当前页面是什么？");
+  const task = f.pilot.suspendedTask();
+  assert.equal(task.goal, "把汇总放好\nUser update: 只准备草稿，不要发送");
+  f.pilot.close();
+  f.pilot.restoreTask(task);
+  await f.pilot.ask("换一个目录");
+  assert.deepEqual(f.errors, []);
+  const state = JSON.parse(f.requests.at(-1)[1].content);
+  assert.deepEqual(state.requestRevisions, [
+    { revision: 0 },
+    { revision: 1, afterFrame: 2 },
+    { revision: 3, afterFrame: 5 },
+  ]);
+  assert.match(state.request, /只准备草稿，不要发送.*换一个目录/s);
+  assert.equal(state.answeredUpdates[0].text, "当前页面是什么？");
+  assert.equal(state.earlierChoices[0].userAnswer, "April");
+  assert.equal(state.earlierChoices[0].afterUpdate, 0);
+  assert.equal(state.clarification.userAnswer, "June");
+  assert.equal(state.clarification.afterUpdate, 3);
+  assert.deepEqual(f.ctx.events, []);
+  assert.equal(f.pilot.suspendedTask(true).taskMemory, undefined);
+});
+test("Windows desktop done can acknowledge a correction or answer an aside without ending the paused task", async () => {
+  const f = chatFixture(
+    new Response("", { status: 401 }),
+    'done "收到。"',
+    'done "当前是记事本。"',
+    "press tab",
+    'done "已切换焦点。"',
+    'done "当前是记事本。"',
+  );
+  Object.assign(f.pilot.env, { platform: "win32", recover: () => {} });
+  await f.pilot.ask("定位到编辑区");
+  await f.pilot.ask("不要提交，只切换焦点");
+  await f.pilot.ask("当前页面是什么？");
+  assert.deepEqual(f.ctx.events, []);
+  const saved = f.pilot.suspendedTask();
+  assert.equal(saved.goal, "定位到编辑区\nUser update: 不要提交，只切换焦点");
+  await f.pilot.ask("按 Tab");
+  assert.equal(f.pilot.pending, false);
+  const state = JSON.parse(f.requests[3][1].content);
+  assert.equal(state.request, saved.goal + "\nUser update: 按 Tab");
+  assert.equal(state.answeredUpdates[0].text, "当前页面是什么？");
+  await f.pilot.ask("当前页面是什么？");
+  assert.equal(f.pilot.pending, false);
+  assert.deepEqual(f.ctx.events, [["key", "tab"]]);
+  assert.deepEqual(f.errors, []);
+});
+test("Windows desktop done can finish an updated task after a new clarification without input", async () => {
+  const f = chatFixture(
+    new Response("", { status: 401 }),
+    'done "你想选择哪个目录？"',
+    'done "四月目录中有两项。"',
+  );
+  Object.assign(f.pilot.env, { platform: "win32", recover: () => {} });
+  f.pilot.c.askUser = async () => "四月";
+  await f.pilot.ask("查看目录");
+  await f.pilot.ask("只看条目数");
+  assert.equal(f.pilot.pending, false);
+  assert.equal(f.pilot.suspendedTask(), undefined);
+  assert.equal(f.pilot.memory.turns.at(-1).answer, "四月目录中有两项。");
+  assert.deepEqual(f.ctx.events, []);
+  assert.deepEqual(f.errors, []);
+});
+test("Windows preserves short constraints between large updates in a resumed request", async () => {
+  const pause = () => new Response("", { status: 401 });
+  const f = chatFixture(pause(), pause(), pause(), 'done "ok"');
+  Object.assign(f.pilot.env, { platform: "win32", recover: () => {} });
+  await f.pilot.ask("汇总报告" + "甲".repeat(9000));
+  await f.pilot.ask("不要提交，只在本地预览");
+  await f.pilot.ask("乙".repeat(9000) + "改成中文");
+  await f.pilot.ask("继续");
+  assert.deepEqual(f.errors, []);
+  const state = JSON.parse(f.requests.at(-1)[1].content);
+  assert.equal(state.userContextIncomplete, true);
+  assert.deepEqual(state.requestRevisions, [
+    { revision: 0, clipped: true },
+    { revision: 1, afterFrame: 1 },
+    { revision: 2, afterFrame: 2, clipped: true },
+  ]);
+  assert(state.request.length <= 12000);
+  assert.match(state.request, /^汇总报告.*不要提交，只在本地预览.*改成中文$/s);
+  assert.deepEqual(f.ctx.events, []);
 });
 test("Windows 80 navigation batches, two choices, connection loss and a settings round trip", async () => {
   const ask = (question) =>
@@ -1099,6 +1533,38 @@ test("Windows rechecks a repeated target with a crop and never clicks unchanged 
   assert.match(f.messages[0], /Repeated clicks/);
   assert(f.pilot.pending);
   assert.deepEqual(f.errors, []);
+});
+test("Small changes in page content count as progress, hover and caret do not", () => {
+  const { clickLoop } = require("../app/windows/click-loop");
+  const check = clickLoop((gray) => gray);
+  const press = (value, hover) => {
+    const gray = new Uint8Array(96 * 60);
+    gray.fill(value, 12 * 96 + 18, 12 * 96 + 24);
+    gray.fill(hover, 48 * 96 + 60, 48 * 96 + 66);
+    gray[23] = hover;
+    return check(parse("click 670,800"), gray);
+  };
+  for (const delta of [20, 50, 80, 110, 140, 170, 200]) {
+    const result = press(delta, 0);
+    assert.equal(typeof result?.commit, "function");
+    result.commit();
+  }
+  const guard = clickLoop((gray) => gray);
+  const guarded = (hover) => {
+    const gray = new Uint8Array(96 * 60);
+    gray.fill(200, 12 * 96 + 18, 12 * 96 + 24);
+    gray.fill(hover, 48 * 96 + 60, 48 * 96 + 66);
+    gray[23] = hover;
+    return guard(parse("click 670,800"), gray);
+  };
+  const first = guarded(0);
+  assert.equal(typeof first?.commit, "function");
+  first.commit();
+  const hover = guarded(50);
+  assert.equal(typeof hover?.commit, "function");
+  hover.commit();
+  assert(guarded(100).region);
+  assert(guarded(105).pause);
 });
 test("Windows detects alternating click loops but allows paging through changing content", () => {
   const { clickLoop } = require("../app/windows/click-loop");
@@ -1980,6 +2446,32 @@ test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes afte
     3,
   );
   assert.deepEqual(f.messages, ["done"]);
+});
+test("Windows Beta waits for the full reading before scrolling away, including on interruption", async () => {
+  for (const interrupt of [true, false]) {
+    const f = deepSeekFixture();
+    Object.assign(f.pilot.env, { platform: "win32", beta: true });
+    f.pilot.wire.enableObservations();
+    const run = f.pilot.ask("Read this heading before scrolling");
+    const push = await f.push;
+    push('{"commands":"scroll -600\\nobserve","observation":"Display', true);
+    await new Promise(setImmediate);
+    const beforeReading = [...f.ctx.events];
+    if (interrupt) f.pilot.pause();
+    else push(' settings"}', false, true);
+    await run;
+    assert.deepEqual(beforeReading, []);
+    if (interrupt) await f.pilot.ask("继续");
+    const state = JSON.parse(f.sent[1].messages[1].content);
+    assert.deepEqual(f.ctx.events, interrupt ? [] : [["scroll", -600, 0]]);
+    assert.deepEqual(
+      state.screenObservations,
+      interrupt
+        ? undefined
+        : [{ frame: 1, revision: 0, value: "Display settings" }],
+    );
+    assert.deepEqual(f.errors, []);
+  }
 });
 test("DeepSeek Pilot preview never sends streamed inputs", async () => {
   const f = deepSeekFixture();

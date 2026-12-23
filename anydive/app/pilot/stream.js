@@ -17,6 +17,7 @@ class CommandStream {
   constructor(pilot, signal, times, frame, revision) {
     this.revision = revision;
     this.pilot = pilot;
+    this.seen = pilot.seen;
     this.abort = new AbortController();
     this.signal = AbortSignal.any([signal, this.abort.signal]);
     this.times = times;
@@ -34,7 +35,7 @@ class CommandStream {
       this.blocked ||
       pilot.env.holdingForCommand?.() ||
       pilot.env.preview() ||
-      pilot.seen.has(id)
+      this.seen.has(id)
     )
       return;
     if (this.started && this.callId !== id)
@@ -61,6 +62,8 @@ class CommandStream {
       }
       if (!this.started) {
         this.callId = id;
+        if (pilot.taskMemory)
+          pilot.activeBatch = { receipt: this.receipt, callId: id };
         pilot.log.push(this.receipt);
         pilot.log = pilot.log.slice(-12);
       }
@@ -108,7 +111,10 @@ class CommandStream {
     if (this.started) {
       this.receipt.interrupted = true;
       this.receipt.remaining = this.receipt.requested - this.receipt.completed;
-      this.pilot.seen.add(this.callId);
+      // A superseded stream can settle after the next task has started.
+      this.seen.add(this.callId);
+      if (this.pilot.activeBatch?.receipt === this.receipt)
+        this.pilot.activeBatch = undefined;
     }
   }
 }

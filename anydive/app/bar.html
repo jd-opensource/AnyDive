@@ -110,6 +110,7 @@
             <span>Entire desktop</span
             ><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></svg>
           </button>
+          <button type="button" id="endTask" hidden>End task</button>
         </div>
         <button type="button" id="runTask" hidden>Run</button>
       </form>
@@ -285,7 +286,7 @@
                 ></label>
               </div>
               <label class="pilotKey" id="visionBaseRow"
-                ><span>Base URL · Chat Completions</span
+                ><span id="visionBaseLabel">Base URL · Chat Completions</span
                 ><input
                   id="visionBase"
                   placeholder="https://example.com/v1"

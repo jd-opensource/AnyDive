@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20macOS%20%E7%89%88-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="下载 AnyDive macOS 版"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.4/AnyDive-0.1.0-preview.4-win-x64-Setup.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E9%A2%84%E8%A7%88%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="下载 Windows x64 预览版"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E9%A2%84%E8%A7%88%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="下载 Windows x64 预览版"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Android%20%E9%A2%84%E8%A7%88%E7%89%88-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 AnyDive Android 预览版 APK"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%E6%9C%BA%E5%99%A8%E4%BA%BA%E6%BC%94%E7%A4%BA-3454F5?style=for-the-badge" alt="体验机器人演示"></a>
   <a href="#community"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1%E4%BA%A4%E6%B5%81%E7%BE%A4-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="加入 AnyDive 微信交流群"></a>
@@ -62,7 +62,7 @@ AnyDive 把 **CUA（Computer-Use Agent，电脑操作智能体）** 和 **RUA（
 
 | 想做什么 | 从哪里开始 | 运行环境 |
 | --- | --- | --- |
-| **用语音实时控制电脑**，从一句话的简单操作到跨多个应用的复杂任务，随时都能改口 | [macOS 安装指南](#anydive-macos) · [Windows 预览版](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4) | Apple 芯片 Mac 或 Windows 11 x64 |
+| **用语音实时控制电脑**，从一句话的简单操作到跨多个应用的复杂任务，随时都能改口 | [macOS 安装指南](#anydive-macos) · [Windows 预览版](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Apple 芯片 Mac 或 Windows 11 x64 |
 | **通过语音或文字操作 Android 真机** | [Android 预览版](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Mac 后端与配对](mobile_anydive/PHONE.md) | Android 13 及以上手机和一台 Mac |
 | **用语音指挥仿真机器人**，让单臂或双臂抓取、移动和摆放物体 | [RUA ① · LIBERO 与 RoboDojo](#rua-manipulation) | Linux 仿真服务 + 浏览器 |
 | **让机器人操作电脑**，用仿真键鼠控制 Ubuntu，执行途中也能调整指令 | [RUA ② · ROSWorld](#rua-computer) | NVIDIA GPU 服务器 + 浏览器 |
@@ -279,7 +279,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>预览版已发布</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.4">Windows 11 x64 预览版</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Windows 11 x64 预览版</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>

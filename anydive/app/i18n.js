@@ -373,8 +373,12 @@ const simplifiedChinese = {
   Workspace: "展开或收起",
   "Windows desktop input is unavailable. Return to the desktop and try again.":
     "当前 Windows 桌面无法接收输入，请返回桌面后重试。",
+  "The target keeps changing. Resume when it is stable.":
+    "目标位置持续变化，请在画面稳定后继续。",
   "Selected window changed. Select it again.":
-    "目标窗口已变化或失去焦点，请重新选择。",
+    "请恢复原窗口并重试。若已关闭，请结束任务后重新选择。",
+  "Windows returned an empty image of the selected window. Keep it visible and resume.":
+    "Windows 没有返回所选窗口的画面。请保持窗口可见，点「继续」重新取图。",
   "Choose a compatible API or DeepSeek for window mode.":
     "使用单窗口模式时，请选择兼容 API 或 DeepSeek。",
   "This action can leave the selected window.":
@@ -587,8 +591,8 @@ const simplifiedChinese = {
   "Send your instructions to continue": "正在等你发送，按回车继续",
   "Paused · Repeated clicks without visible progress":
     "已暂停 · 重复点击后画面未见进展",
-  "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The key stays in memory until you switch providers or quit.":
-    "DeepSeek 接收文字指令。开启「看屏」后，任务和预览还会发送主屏幕截图。不会发送音频。密钥仅保留在内存中，切换服务商或退出时清除。",
+  "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The API key is encrypted on this computer and sent only to the saved DeepSeek API URL.":
+    "DeepSeek 接收文字指令。开启「看屏」后，任务和预览还会发送主屏幕截图。不会发送音频。API 密钥会在本机加密保存，并只发送到已保存的 DeepSeek API 地址。",
   "Enter the OhMyGPT key in Settings.":
     "请在设置中输入本次会话的 OhMyGPT 密钥。",
   "Check your Realtime model and URL.": "请检查实时语音模型和接口地址。",

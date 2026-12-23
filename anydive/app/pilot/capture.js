@@ -47,7 +47,7 @@ class Capture {
     if (this.display) this.api?.stop();
     this.display = null;
   }
-  async image(region, signal) {
+  async image(region, signal, detail, analyze) {
     signal.throwIfAborted();
     const d = this.display,
       started = performance.now();
@@ -79,7 +79,12 @@ class Capture {
         };
       }
     }
-    const scale = w
+    const image = await this.snapshot(!!w || !!detail?.w, signal);
+    return this.encode(image, region, detail, analyze, started, "snapshot");
+  }
+  async snapshot(high, signal) {
+    const d = this.display;
+    const scale = high
       ? d.scaleFactor
       : Math.min(
           d.scaleFactor,
@@ -93,32 +98,58 @@ class Capture {
       },
     });
     signal.throwIfAborted();
-    let image = primarySource(sources, d)?.thumbnail;
+    const image = primarySource(sources, d)?.thumbnail;
     if (!image || image.isEmpty())
       throw Error("Could not capture the main display.");
-    if (w) {
+    return image;
+  }
+  // Encode the overview and optional detail from one snapshot. Only pass
+  // uncompressed overview pixels to the local visual analyzer.
+  encode(image, region, detail, analyze, started, source) {
+    const t = performance.now();
+    const crop = ({ x, y, w, h }) => {
       const size = image.getSize();
-      image = image.crop({
+      return image.crop({
         x: Math.floor((x * size.width) / 1000),
         y: Math.floor((y * size.height) / 1000),
         width: Math.max(1, Math.floor((w * size.width) / 1000)),
         height: Math.max(1, Math.floor((h * size.height) / 1000)),
       });
+    };
+    let view = region?.w ? crop(region) : image;
+    let cropUrl;
+    if (detail?.w) {
+      const { width, height } = image.getSize();
+      if (Math.max(width, height) > 1440)
+        view = image.resize(
+          width > height ? { width: 1440 } : { height: 1440 },
+        );
+      cropUrl = jpeg(crop(detail).toJPEG(93));
     }
-    const t = performance.now(),
-      url = jpeg(image.toJPEG(w ? 93 : 78));
+    const analysis = analyze?.(view);
+    const url = jpeg(
+      view.toJPEG(region?.w ? 93 : source === "window" ? 88 : 78),
+    );
     return {
       url,
+      cropUrl,
+      analysis,
       age: performance.now() - started,
       encode: performance.now() - t,
-      source: "snapshot",
+      source,
     };
   }
-  async frame(region, signal) {
+  async frame(region, signal, analyze) {
     const t = performance.now();
-    const full = await this.image(null, signal);
+    const full = await this.image(
+      null,
+      signal,
+      this.api ? null : region,
+      analyze,
+    );
     const images = [full.url];
-    if (region?.w) {
+    if (full.cropUrl) images.push(full.cropUrl);
+    else if (region?.w) {
       const before = performance.now();
       const crop = await this.image(region, signal);
       images.push(crop.url);
@@ -141,6 +172,7 @@ class Capture {
     const displayIds = this.displays().map((_, i) => i + 1);
     return {
       images,
+      ...(full.analysis && { analysis: full.analysis }),
       meta: {
         time,
         frameTime: Math.round(time - full.age),

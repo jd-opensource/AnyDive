@@ -1,6 +1,7 @@
 // Interactive integration test. Only ever target the private child process.
 const { app, screen, desktopCapturer } = require("electron");
 const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: wait } = require("node:timers/promises");
 const assert = require("node:assert/strict");
@@ -31,11 +32,22 @@ async function exercise() {
     [path.join(__dirname, "window-fixture.js"), title],
     { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] },
   );
-  let reply = "";
-  child.stdout.on("data", (b) => (reply += b));
+  const events = new Set();
+  createInterface({ input: child.stdout }).on("line", (line) =>
+    events.add(line),
+  );
+  async function expectEvent(name, timeout, message) {
+    const deadline = performance.now() + timeout;
+    while (
+      !events.has(name) &&
+      child.exitCode === null &&
+      performance.now() < deadline
+    )
+      await wait(50);
+    assert(events.has(name), message);
+  }
   try {
-    for (let i = 0; i < 90 && !reply.includes("READY"); i++) await wait(100);
-    assert.match(reply, /READY/);
+    await expectEvent("READY", 9000, "Fixture did not start");
     await wait(300);
     const scope = new WindowScope(screen, desktopCapturer);
     let id;
@@ -71,23 +83,8 @@ async function exercise() {
       driver.inputAvailable(),
       "An active interactive desktop is required. Use --capture-only for background checks.",
     );
-    const rect = scope.api.bounds(scope.target.handle);
-    const center = {
-      x: rect.x + Math.floor(rect.width / 2),
-      y: rect.y + Math.floor(rect.height / 2),
-    };
-    if (scope.api.active() !== scope.target.handle) {
-      assert.equal(scope.api.at(center), scope.target.handle);
-      assert(!driver.physicalClick() && !driver.typing());
-      driver.move(center);
-      await wait(60);
-      const current = driver.cursorPosition();
-      assert.equal(scope.api.at(current), scope.target.handle);
-      assert.equal(scope.api.pid(scope.target.handle), child.pid);
-      assert(!driver.physicalClick() && !driver.typing());
-      driver.click(current, "left", 1);
-      await wait(100);
-    }
+    // Use the same activation gate as Pilot. Never click to acquire focus.
+    assert(!driver.physicalClick() && !driver.typing(), "Desktop is busy");
     await scope.activate();
     const bounds = scope.check();
     const signal = AbortSignal.timeout(8000);
@@ -104,24 +101,13 @@ async function exercise() {
       bounds.width,
       bounds.height,
     );
-    const { controlHints } = require("../app/windows/grounding");
-    const hints = await controlHints(
-      process.env.ANYDIVE_SMOKE_ASAR
-        ? path.join(
-            path.dirname(process.env.ANYDIVE_SMOKE_ASAR),
-            "ControlHints.exe",
-          )
-        : path.join(__dirname, "../.build/ControlHints.exe"),
-      scope,
-      cap.display,
-      signal,
+    const { analyzeView } = require("../app/windows/visual-centers");
+    const { centers } = analyzeView(image);
+    const button = centers.find(
+      ([x, y]) => x > 700 && x < 900 && y > 100 && y < 400,
     );
-    const button = hints.find(
-      ([role, x, y]) =>
-        role === "Button" && x > 700 && x < 900 && y > 100 && y < 400,
-    );
-    assert(button, "Missing UIA fixture button: " + JSON.stringify(hints));
-    console.log("Verified normalized UIA target", button);
+    assert(button, "Missing visual fixture button: " + JSON.stringify(centers));
+    console.log("Verified normalized visual target", button);
     const receipt = { completed: 0 };
     const text = "AnyDive 测试";
     const point = () => screen.getCursorScreenPoint();
@@ -144,31 +130,23 @@ async function exercise() {
         },
       },
     };
-    await execute(parse("click " + button.slice(1).join(",")), ctx, signal, {
-      completed: 0,
-    });
-    for (let i = 0; i < 20 && !reply.includes("HIT"); i++) await wait(50);
-    assert(reply.includes("HIT"), "UIA center missed the fixture button");
+    await execute(parse("click " + button.join(",")), ctx, signal, receipt);
+    await expectEvent("HIT", 1000, "Visual center missed the fixture button");
     await execute(parse("click 500,500"), ctx, signal, receipt);
-    for (let i = 0; i < 20 && !reply.includes("FOCUSED"); i++) await wait(50);
-    assert(
-      reply.includes("FOCUSED"),
+    await expectEvent(
+      "FOCUSED",
+      1000,
       "The text box did not receive the second click",
     );
     await cap.frame(null, signal);
     await execute(parse('type "' + text + '"'), ctx, signal, receipt);
-    for (
-      let i = 0;
-      i < 30 && !reply.includes(Buffer.from(text).toString("base64"));
-      i++
-    )
-      await wait(50);
-    assert(
-      reply.includes(Buffer.from(text).toString("base64")),
-      "Unicode input did not arrive",
+    await expectEvent("TYPED", 1500, "Unicode input did not arrive");
+    await execute(parse("hotkey ctrl+a"), ctx, signal, receipt);
+    await expectEvent("SELECTED", 1000, "Ctrl+A did not select the test text");
+    assert.equal(receipt.completed, 4);
+    console.log(
+      "Real Win32 pointer, clicks, Unicode input and Ctrl+A verified.",
     );
-    assert.equal(receipt.completed, 2);
-    console.log("Real Win32 pointer, click and Unicode input verified.");
     child.kill();
     await wait(350);
     assert.throws(() => scope.check(), /Selected window/);

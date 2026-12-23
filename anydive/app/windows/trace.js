@@ -26,6 +26,23 @@ function traceEntry(row, key) {
     completed: row.completed,
     requested: row.requested,
     partial: row.partial,
+    ...(row.screenProgress && {
+      screenProgress: {
+        afterFrame: row.screenProgress.afterFrame,
+        lastPassiveActionDurationMs:
+          row.screenProgress.lastPassiveActionDurationMs,
+        comparisonIntervalMs: row.screenProgress.comparisonIntervalMs,
+        consecutiveNoObviousChange:
+          row.screenProgress.consecutiveNoObviousChange,
+        totalPassiveActionDurationMs:
+          row.screenProgress.totalPassiveActionDurationMs,
+        totalLowDifferenceComparisonIntervalMs:
+          row.screenProgress.totalLowDifferenceComparisonIntervalMs,
+        meanPixelDifference: row.screenProgress.meanPixelDifference,
+        noObviousChange: row.screenProgress.noObviousChange === true,
+        measurement: "96x60 grayscale thumbnail comparison",
+      },
+    }),
     line: row.line,
     detail: clean(row.detail).slice(0, 500),
     commands: clean(row.commands).trim().slice(0, 16000),

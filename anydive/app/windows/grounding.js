@@ -2,7 +2,8 @@ const { execFile } = require("node:child_process");
 const { location } = require("../pilot/execute");
 const roles =
   /^(Button|Edit|CheckBox|RadioButton|TabItem|MenuItem|Hyperlink|ComboBox|ListItem|TreeItem)$/;
-function assistedModel(model) {
+function assistedModel(model, beta = false) {
+  if (beta && /(?:^|[/:])gpt-6\.1-terra$/i.test(model)) return true;
   return /(?:^|[/:])(?:deepseek(?:[-_.]|$)|kimi(?:[-_.\d]|$)|dsv4)/i.test(
     model,
   );

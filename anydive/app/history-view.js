@@ -48,8 +48,8 @@ async function showControlHistory(operation) {
     $("historyNote").textContent = join([
       data.durable
         ? word(
-            "本机加密保存最近 50 条",
-            "Last 50 tasks encrypted on this device",
+            "本机加密保存最近至多 50 条",
+            "Up to 50 recent tasks encrypted on this device",
           )
         : word("仅本次运行可见", "In memory only"),
       word(
@@ -146,6 +146,12 @@ async function showControlHistory(operation) {
         ]),
         "historyMeta",
       );
+      if (row.beta)
+        add(
+          head,
+          "b",
+          join(["Beta", row.beta.title, "#" + row.beta.seed, row.beta.grade]),
+        );
       add(head, "b", state(row.state), row.state);
       add(
         title,
@@ -191,7 +197,16 @@ async function showControlHistory(operation) {
           );
       }
       if (row.truncated)
-        add(body, "p", word("仅显示最后 80 条事件", "Last 80 events shown"));
+        add(
+          body,
+          "p",
+          row.preservedStart
+            ? word(
+                "保留开头 2 条和最近 510 条事件，中间已截断",
+                "First 2 and latest 510 events shown. Middle omitted.",
+              )
+            : word("仅显示最后 80 条事件", "Last 80 events shown"),
+        );
       for (const e of row.events) {
         const part = add(body, "div", "", "historyEvent");
         add(
@@ -218,7 +233,10 @@ async function showControlHistory(operation) {
             "summary",
             word("Beta · 上下文和坐标", "Beta · Context and coordinates"),
           );
-          add(details, "pre", JSON.stringify(e.diagnostics, null, 2));
+          details.addEventListener("toggle", () => {
+            if (details.open && !details.querySelector("pre"))
+              add(details, "pre", JSON.stringify(e.diagnostics, null, 2));
+          });
         }
         if (e.commands) add(part, "pre", e.commands);
         if (e.partial)
