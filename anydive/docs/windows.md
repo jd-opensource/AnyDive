@@ -71,15 +71,6 @@ The in-memory trace shows the last 32 turns. Dismissing the answer or starting a
 
 AnyDive keeps the last 50 tasks in encrypted local history by default. It falls back to memory if encryption is unavailable. History includes instructions, actions and replies. Screenshots and audio are excluded. Pause recording or clear saved history under **Settings → History**.
 
-### Local Windows beta
-
-Quit the regular app from the tray, then run `npm.cmd run beta:windows` from source. To build a local copy, run `npm.cmd run pack:win:beta` and launch `dist/windows-local-beta.8/win-unpacked/AnyDive Beta.exe` with the default build number. Keep the entire output folder together. Regular packages exclude the test panel.
-
-- The beta stores preferences and history separately under `windows-beta` in the user data directory. On first launch it copies language and recording preferences and can reuse saved custom gateway and direct DeepSeek settings, including model IDs and valid encrypted credentials. Change models in the beta afterwards.
-- Expand **真机测试** and check the capture scope. Selecting a case immediately sends a screenshot and enables input. **换一组** varies task parameters. **同题重跑** retries the same goal on the current desktop. Grade each run in **实测记录**.
-- In the beta, Terra also receives these image-based suggestions. Chat tools may include short model readings from earlier screens, such as a version number, in subsequent requests for the same task. Readings can be wrong or stale.
-- Local history includes filtered context and view geometry. Size and count limits apply. You can pause recording or clear history. Use test data as instructions and answers may still include sensitive information.
-
 ## Voice and connections
 
 Text works without a microphone. For voice input, configure realtime speech in connection settings and allow microphone access for desktop apps. Audio goes to your speech provider. Transcripts and screenshots go to your vision provider, including custom gateways. Pausing may leave the microphone active. Use **Stop** to end listening.
@@ -98,8 +89,7 @@ npm.cmd run smoke:win32 -- --capture-only
 npm.cmd run pack:win:preview
 ```
 
-- Packaged builds do not include the UI Automation helper. For a source-only comparison, `npm.cmd run beta:windows:uia` builds and enables the optional read-only helper. Keep both applications at normal user privileges.
 - `npm.cmd start` runs the source. `dist` produces an unpacked folder, ZIP and installer under `dist`. Close any previous build using that output directory first. Without a signing certificate, artifacts are unsigned.
 - `check` verifies formatting and runs automated tests. `smoke:windows` simulates services or input to test settings, task control, capture, trace and file readback. It cannot establish cloud authorization or microphone quality.
 - `smoke:win32 -- --capture-only` verifies the process and capture of an isolated Electron window. Omitting `--capture-only` moves the real pointer, clicks a button located from pixels, clicks the test box, types English and Chinese and verifies that closing the target blocks further input. Use an idle interactive desktop.
-- `dist\windows-preview.6\win-unpacked\AnyDive.exe --check-local-settings` checks local settings and credential readability. Provider access requires an actual request.
+- `dist\windows-preview.7\win-unpacked\AnyDive.exe --check-local-settings` checks local settings and credential readability. Provider access requires an actual request.

@@ -114,7 +114,6 @@ class Pilot {
     this.env = env;
     this.settings = options(env.options);
     this.wire = env.wire || new Transport(client.key);
-    if (env.beta) this.wire.enableObservations?.();
     this.log = [];
     this.seen = new Set();
     this.sequence = 0;
@@ -245,10 +244,8 @@ class Pilot {
       .replace(/[.。!！?？,，]+$/u, "");
     const windows = (env.platform ?? process.platform) === "win32";
     const assisted =
-      windows &&
-      require("../windows/grounding").assistedModel(c.model, env.beta);
-    const nativeHints = assisted && !!env.controlHints;
-    const visualHints = assisted && !nativeHints && !!env.analyzeView;
+      windows && require("../windows/grounding").assistedModel(c.model);
+    const visualHints = assisted && !!env.analyzeView;
     const confirm = windows && /^(?:确认|确认执行|确定|confirm)$/u.test(cmd);
     const resume =
       interaction.resume(cmd) &&
@@ -346,7 +343,7 @@ class Pilot {
       parallel_tool_calls: false,
       instructions: question
         ? interaction.answerOnly + "\n" + c.preferences
-        : pilotInstructions(assisted, nativeHints, visualHints) +
+        : pilotInstructions(assisted, visualHints) +
           (c.macShortcuts ? "\n" + c.macShortcuts : "") +
           (c.askUser ? interaction.instructions : "") +
           (c.askUser ? questions.instructions : "") +
@@ -530,20 +527,6 @@ class Pilot {
               "detail only",
             ];
         }
-        if (nativeHints) {
-          const hints = await env.controlHints(
-            cap.display,
-            combined,
-            foreground,
-          );
-          combined.throwIfAborted();
-          if (revision !== env.displayRevision?.()) continue;
-          if (
-            hints.length &&
-            (!foreground || env.windowState?.(foreground) === windowState)
-          )
-            description.controlCenters = hints;
-        }
         const firstSpeechFrame = i === 0 && onset;
         const image = {
           role: "user",
@@ -570,13 +553,12 @@ class Pilot {
             })),
           ],
         };
-        const checkpoint = (diagnostic = false) => [
+        const checkpoint = () => [
           {
             role: "user",
             content: JSON.stringify({
               conversation: this.memory.context(),
               history: this.log.slice(-12),
-              ...this.wire.observations?.context(this.taskMemory, diagnostic),
               ...taskContext(
                 this.taskMemory,
                 this.log,
@@ -641,16 +623,6 @@ class Pilot {
             frame: description.frame,
             model: c.model,
             detail: question ? text : this.goal,
-            ...(env.beta && {
-              diagnostics: {
-                context: JSON.parse(checkpoint(true)[0].content),
-                view: description,
-                bounds: cap.display?.bounds,
-                scale: cap.display?.scaleFactor,
-                resume,
-                redirected,
-              },
-            }),
           });
           r = await this.wire.send(
             base,
@@ -961,12 +933,6 @@ class Pilot {
           record();
           continue;
         }
-        this.wire.observations?.record(
-          this.taskMemory,
-          call.observation,
-          description.frame,
-          this.wire.key,
-        );
         const last = steps.at(-1);
         if (last.action === "done") {
           const followup = c.askUser && questions.fromReply(last.text);
@@ -1085,30 +1051,6 @@ class Pilot {
                   )
                 )
                   throw new Reobserve("Visual target changed");
-              };
-            } else if (env.beta && description.controlCenters) {
-              // Revalidate only a center the model actually used. Never snap
-              // a screenshot-based prediction to an unrelated nearby control.
-              controls.recheckCenter = async ({ x, y }) => {
-                const match = description.controlCenters.find(
-                  ([, cx, cy]) => x === cx && y === cy,
-                );
-                if (!match) return;
-                controls.verifyClick();
-                const current = await env.controlHints(
-                  cap.display,
-                  combined,
-                  foreground,
-                );
-                combined.throwIfAborted();
-                controls.verifyClick();
-                if (
-                  !current.some(
-                    ([role, cx, cy]) =>
-                      role === match[0] && cx === x && cy === y,
-                  )
-                )
-                  throw new Reobserve("Control center changed");
               };
             }
           }

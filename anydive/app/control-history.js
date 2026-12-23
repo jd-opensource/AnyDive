@@ -21,8 +21,7 @@ function commands(value, key) {
   );
 }
 class ControlHistory {
-  constructor(file, storage, enabled = true, { beta = false } = {}) {
-    this.beta = beta;
+  constructor(file, storage, enabled = true) {
     this.file = file;
     this.storage = storage;
     this.enabled = enabled;
@@ -69,9 +68,7 @@ class ControlHistory {
     this.timer = null;
     if (!this.durable || !this.rows.length) return;
     try {
-      // Measure each row only once. Beta has two events per frame and
-      // additional geometry. Favor the current task over older sessions.
-      const max = (this.beta ? 8 : 2) * 1024 * 1024;
+      const max = 2 * 1024 * 1024;
       let used = 2;
       for (let i = 0; i < this.rows.length; i++) {
         used += Buffer.byteLength(JSON.stringify(this.rows[i])) + (i ? 1 : 0);
@@ -143,48 +140,14 @@ class ControlHistory {
       tokens: Number(raw.tokens) || 0,
       estimated: !!raw.estimated,
     };
-    if (raw.diagnostics) {
-      // Development only. Retain the bounded text checkpoint and geometry,
-      // never images, provider payloads or unmasked type/paste commands.
-      const snapshot = JSON.stringify(raw.diagnostics, (field, value) =>
-        typeof value !== "string"
-          ? value
-          : field === "commands" || field === "error"
-            ? commands(value, key)
-            : clean(value, key),
-      );
-      if (Buffer.byteLength(snapshot) <= 65536)
-        e.diagnostics = JSON.parse(snapshot);
-      else e.diagnostics = { truncated: true };
-    }
     // Replace in-flight entries only within the same task and frame.
     const last = row.events.at(-1);
     if (last?.state === "running" && last.frame === e.frame) row.events.pop();
     row.events.push(e);
-    if (row.events.length > (this.beta ? 512 : 80)) {
-      // Preserve the first request and its outcome for first-frame diagnosis.
-      if (this.beta) {
-        row.events.splice(2, 1);
-        row.preservedStart = true;
-      } else row.events.shift();
+    if (row.events.length > 80) {
+      row.events.shift();
       row.truncated = true;
     }
-    this.changed();
-  }
-  pointer(effect, dip, target, actual) {
-    if (!this.enabled || !["move", "click", "scroll"].includes(effect)) return;
-    const event = this.current?.events.findLast((e) => e.state === "request");
-    if (!event?.diagnostics) return;
-    const points = (event.diagnostics.pointer ??= []);
-    const pair = (p) => [p.x, p.y];
-    points.push({
-      ms: Date.now() - event.time,
-      effect,
-      dip: pair(dip),
-      physical: pair(target),
-      actual: pair(actual),
-    });
-    if (points.length > 96) points.shift();
     this.changed();
   }
   finish(state, result = "", row = this.current, key = "") {

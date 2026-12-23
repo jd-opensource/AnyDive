@@ -437,7 +437,7 @@ test("Windows passive comparison uses the captured frame timestamp", async () =>
   assert.equal(progress.comparisonIntervalMs, 250);
   assert(progress.comparisonIntervalMs >= progress.lastPassiveActionDurationMs);
 });
-test("Windows DeepSeek and Kimi use current centers and inspect focus before more input", async () => {
+test("Windows DeepSeek and Kimi inspect focus before more input", async () => {
   for (const model of [
     "deepseek/deepseek-v4.1-flash-1214",
     "moonshotai/kimi-k3.1-pro",
@@ -447,17 +447,10 @@ test("Windows DeepSeek and Kimi use current centers and inspect focus before mor
       'done "checked"',
     );
     f.pilot.c.model = model;
-    let n = 0;
-    Object.assign(f.pilot.env, {
-      platform: "win32",
-      controlHints: async () => (++n === 1 ? [["Button", 820, 230]] : []),
-    });
+    f.pilot.env.platform = "win32";
     await f.pilot.ask("Select the button");
     assert.deepEqual(f.errors, []);
     assert.equal(f.requests.length, 2);
-    const view = (i) => JSON.parse(f.requests[i].at(-1).content[0].text);
-    assert.deepEqual(view(0).controlCenters, [["Button", 820, 230]]);
-    assert(!view(1).controlCenters);
     assert.equal(f.requests[1].at(-1).content[1].image_url.url, "frame-2");
     assert.deepEqual(
       f.ctx.events.filter(([name]) => name !== "move"),
@@ -530,54 +523,14 @@ test("Visual click rechecks local pixels and withholds stale or unstable targets
 test("Windows assisted clicks with a stale foreground are withheld", async () => {
   const f = chatFixture("click 20,20", 'done "changed"');
   f.pilot.c.model = "deepseek-flash";
-  let handle = 1;
   Object.assign(f.pilot.env, {
     platform: "win32",
-    foreground: () => handle,
-    controlHints: async () => {
-      handle = 2;
-      return [["Button", 20, 20]];
-    },
+    foreground: () => f.requests.length + 1,
   });
   await f.pilot.ask("Select");
   assert.deepEqual(f.errors, []);
   assert(!f.ctx.events.some(([name]) => name === "click"));
   assert.equal(f.requests.length, 2);
-  assert.match(f.requests[1][1].content, /Foreground window changed/);
-});
-test("Beta reobserves instead of clicking a stale control in the same window", async () => {
-  for (const updated of [[], [["Button", 40, 40]], [["Edit", 20, 20]]]) {
-    const f = chatFixture("click 20,20", 'done "moved"');
-    f.pilot.c.model = "deepseek-flash";
-    let calls = 0;
-    Object.assign(f.pilot.env, {
-      platform: "win32",
-      beta: true,
-      foreground: () => 1,
-      controlHints: async () =>
-        ++calls === 1 ? [["Button", 20, 20]] : updated,
-    });
-    await f.pilot.ask("Click");
-    assert.deepEqual(f.errors, []);
-    assert(!f.ctx.events.some(([op]) => op === "click"));
-    assert.match(f.requests[1][1].content, /Control center changed/);
-  }
-});
-test("Assisted clicks stay guarded when a window switch leaves no control centers", async () => {
-  const f = chatFixture("click 20,20", 'done "changed"');
-  f.pilot.c.model = "deepseek-flash";
-  let handle = 1;
-  Object.assign(f.pilot.env, {
-    platform: "win32",
-    foreground: () => handle,
-    controlHints: async () => {
-      handle = 2;
-      return [];
-    },
-  });
-  await f.pilot.ask("Select");
-  assert.deepEqual(f.errors, []);
-  assert(!f.ctx.events.some(([name]) => name === "click"));
   assert.match(f.requests[1][1].content, /Foreground window changed/);
 });
 test("Assisted click checks window bounds again after inference", async () => {
@@ -587,7 +540,6 @@ test("Assisted click checks window bounds again after inference", async () => {
     platform: "win32",
     foreground: () => 1,
     windowState: () => f.requests.length,
-    controlHints: async () => [["Button", 20, 20]],
   });
   await f.pilot.ask("click");
   assert.deepEqual(f.errors, []);
@@ -1895,7 +1847,7 @@ test("socket loss after streamed execution blocks HTTP replay", async () => {
 });
 
 test("Windows can act on a mixed follow-up after a completed task, a question and a paused task", async () => {
-  const update = "wait, 现在应该打开 wegame，看看我游戏有没有需要更新的";
+  const update = "wait, 现在应该打开示例文档，看看有没有需要更新的内容";
   for (const paused of [false, true]) {
     const f = setup([
       batch(1, 'done "done"'),
@@ -2415,10 +2367,7 @@ function deepSeekFixture() {
 }
 test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes after a new frame", async () => {
   const f = deepSeekFixture();
-  Object.assign(f.pilot.env, {
-    platform: "win32",
-    controlHints: async () => [["Button", 401, 312]],
-  });
+  f.pilot.env.platform = "win32";
   const run = f.pilot.ask("start");
   const push = await f.push;
   push('{"commands":"clear\\', true);
@@ -2434,10 +2383,6 @@ test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes afte
   assert.equal(f.sent.length, 2);
   assert.equal(f.sent[0].stream, true);
   assert.equal(f.sent[0].tools[0].function.name, "desktop");
-  assert.deepEqual(
-    JSON.parse(f.sent[0].messages.at(-1).content[0].text).controlCenters,
-    [["Button", 401, 312]],
-  );
   assert.equal(f.sent[0].model, "deepseek-flash");
   assert.deepEqual(f.sent[0].thinking, { type: "disabled" });
   assert.equal(f.sent[0].messages.at(-1).content.at(-1).type, "image_url");
@@ -2446,32 +2391,6 @@ test("DeepSeek Pilot streams complete allowed lines, holds keys and resumes afte
     3,
   );
   assert.deepEqual(f.messages, ["done"]);
-});
-test("Windows Beta waits for the full reading before scrolling away, including on interruption", async () => {
-  for (const interrupt of [true, false]) {
-    const f = deepSeekFixture();
-    Object.assign(f.pilot.env, { platform: "win32", beta: true });
-    f.pilot.wire.enableObservations();
-    const run = f.pilot.ask("Read this heading before scrolling");
-    const push = await f.push;
-    push('{"commands":"scroll -600\\nobserve","observation":"Display', true);
-    await new Promise(setImmediate);
-    const beforeReading = [...f.ctx.events];
-    if (interrupt) f.pilot.pause();
-    else push(' settings"}', false, true);
-    await run;
-    assert.deepEqual(beforeReading, []);
-    if (interrupt) await f.pilot.ask("继续");
-    const state = JSON.parse(f.sent[1].messages[1].content);
-    assert.deepEqual(f.ctx.events, interrupt ? [] : [["scroll", -600, 0]]);
-    assert.deepEqual(
-      state.screenObservations,
-      interrupt
-        ? undefined
-        : [{ frame: 1, revision: 0, value: "Display settings" }],
-    );
-    assert.deepEqual(f.errors, []);
-  }
 });
 test("DeepSeek Pilot preview never sends streamed inputs", async () => {
   const f = deepSeekFixture();
@@ -2769,7 +2688,7 @@ test("Windows keeps the answer and completed inputs if interrupted immediately a
     f.pilot.env.prepare = () => f.pilot.pause();
     return "确认";
   };
-  await f.pilot.ask("打开网易邮箱");
+  await f.pilot.ask("打开示例文档");
   assert.deepEqual(f.ctx.events, [["type", "first"]]);
   const saved = f.pilot.suspendedTask();
   assert.doesNotMatch(JSON.stringify(saved), /base64|image_url/);
@@ -2780,7 +2699,7 @@ test("Windows keeps the answer and completed inputs if interrupted immediately a
   await g.pilot.ask("继续吧");
   assert.deepEqual(g.errors, []);
   const next = JSON.parse(g.requests[0][1][0].content);
-  assert.equal(next.request, "打开网易邮箱");
+  assert.equal(next.request, "打开示例文档");
   assert.equal(next.history[0].completed, 1);
   assert.equal(next.history.at(-1).userAnswer, "确认");
   assert.deepEqual(g.ctx.events, []);
@@ -2797,7 +2716,7 @@ test("Windows gives an identical confirmation one replan, then pauses without au
     asked++;
     return "确认";
   };
-  await f.pilot.ask("打开网易邮箱");
+  await f.pilot.ask("打开示例文档");
   assert.equal(asked, 1);
   assert.equal(f.requests.length, 3);
   assert.match(f.messages.at(-1), /repeated an answered question/);

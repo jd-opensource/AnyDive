@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C%20%D0%B4%D0%BB%D1%8F%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Скачать AnyDive для macOS"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%C2%B7%20%D0%9F%D1%80%D0%B5%D0%B2%D1%8C%D1%8E-2458B5?style=for-the-badge&amp;logoColor=white" alt="Скачать предварительную версию для Windows x64"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%C2%B7%20%D0%9F%D1%80%D0%B5%D0%B2%D1%8C%D1%8E-2458B5?style=for-the-badge&amp;logoColor=white" alt="Скачать предварительную версию для Windows x64"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20%C2%B7%20%D0%9F%D1%80%D0%B5%D0%B2%D1%8C%D1%8E-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Скачать APK предварительной версии для Android"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%D0%94%D0%B5%D0%BC%D0%BE%D0%BD%D1%81%D1%82%D1%80%D0%B0%D1%86%D0%B8%D0%B8%20%D1%80%D0%BE%D0%B1%D0%BE%D1%82%D0%BE%D0%B2-3454F5?style=for-the-badge" alt="Попробовать управление роботами"></a>
   <a href="#community"><img src="https://img.shields.io/badge/%D0%93%D1%80%D1%83%D0%BF%D0%BF%D0%B0%20%D0%B2%20WeChat-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="Вступить в группу AnyDive в WeChat"></a>
@@ -62,7 +62,7 @@ AnyDive объединяет агентов для работы на компь�
 
 | Задача | С чего начать | Что понадобится |
 | --- | --- | --- |
-| **Управлять компьютером голосом в реальном времени** — от коротких команд до задач в нескольких приложениях | [Настройка macOS](#anydive-macos) · [Предварительная версия для Windows](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Mac с чипом Apple или Windows 11 x64 |
+| **Управлять компьютером голосом в реальном времени** — от коротких команд до задач в нескольких приложениях | [Настройка macOS](#anydive-macos) · [Предварительная версия для Windows](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7) | Mac с чипом Apple или Windows 11 x64 |
 | **Управлять телефоном Android голосом или текстом** | [Предварительная версия для Android](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Настройка Mac и сопряжение устройств](mobile_anydive/PHONE_EN.md) | Телефон с Android 13 или новее и Mac |
 | **Управлять виртуальными роботами голосом**, чтобы они захватывали и перемещали предметы одним или двумя манипуляторами | [RUA ① · LIBERO и RoboDojo](#rua-manipulation) | Сервер симуляции под Linux и браузер |
 | **Поручить роботу работу за компьютером** с виртуальной мышью и клавиатурой и менять указания в процессе | [RUA ② · ROSWorld](#rua-computer) | Сервер с графическим процессором NVIDIA и браузер |
@@ -279,7 +279,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>Доступна предварительная версия</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Предварительная версия для Windows 11 x64</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7">Предварительная версия для Windows 11 x64</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>

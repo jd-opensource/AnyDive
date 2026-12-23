@@ -27,9 +27,6 @@ for (const name of Object.keys(process.env))
 const out = path.resolve(".build", "windows-check");
 fs.mkdirSync(out, { recursive: true });
 const firstLaunch = process.argv.includes("--first-launch");
-const beta =
-  process.argv.includes("--windows-beta") ||
-  loadApp("../package.json").localWindowsBeta === true;
 if (!firstLaunch)
   fs.writeFileSync(
     path.join(root, "preferences.json"),
@@ -98,14 +95,13 @@ async function point(selector) {
     workspace,
   );
 }
-let betaRequest;
 let disconnect = false;
 let desktopFrames = 0,
   desktopRequests = 0;
 let clarify = 0;
 let draftRequest;
 let pointerFailure = false;
-const mixedUpdate = "wait, 现在应该打开 wegame，看看我游戏有没有需要更新的";
+const mixedUpdate = "wait, 现在应该打开示例文档，看看有没有需要更新的内容";
 let desktopTest = false,
   invalidBatch = false;
 // Return synthetic desktop pixels. Once a window is selected, reject any display capture.
@@ -156,13 +152,6 @@ global.fetch = async (url, options) => {
       assert.equal(width, 64);
       assert.equal(height, 64);
       assert(!options.headers.Authorization);
-      if (betaRequest) {
-        const context = JSON.parse(request.messages[1].content);
-        assert.equal(context.request, betaRequest);
-        assert.deepEqual(context.history, []);
-        assert(!context.conversation);
-        betaRequest = undefined;
-      }
       if (disconnect) {
         const context = JSON.parse(request.messages[1].content);
         assert.equal(context.request, "Keep the original request");
@@ -206,7 +195,7 @@ global.fetch = async (url, options) => {
                     function: {
                       name: "ask_user",
                       arguments: JSON.stringify({
-                        question: "确认打开网易邮箱吗？",
+                        question: "确认打开示例文档吗？",
                         options: ["取消", "确认"],
                       }),
                     },
@@ -219,7 +208,7 @@ global.fetch = async (url, options) => {
       }
       if (clarify === 2) {
         const context = JSON.parse(request.messages[1].content);
-        assert.equal(context.request, "打开网易邮箱");
+        assert.equal(context.request, "打开示例文档");
         assert.equal(context.history.at(-1).userAnswer, "确认");
         clarify = 0;
       }
@@ -437,25 +426,6 @@ app
       ),
     );
     assert.equal(desktopFrames, 0);
-    if (beta) {
-      await until(() =>
-        run('document.querySelectorAll(".betaCard").length===8'),
-      );
-      await until(() =>
-        run(
-          '$("betaPanel").offsetHeight>150 && $("betaPanel").getBoundingClientRect().bottom<=innerHeight',
-        ),
-      );
-      await snapshot(bar, "beta-cases");
-      assert(
-        await run(
-          'document.querySelector(".betaModel").textContent.includes("Fixture model")',
-        ),
-      );
-      assert(
-        fs.existsSync(path.join(root, "windows-beta", "preferences.json")),
-      );
-    } else assert(await run('!$("betaPanel")'));
     await run("openSettings()");
     assert(
       await run(`prefs.locale === "en" && document.documentElement.lang === "en" &&
@@ -584,7 +554,7 @@ app
         assert.equal(desktopFrames, 2);
         assert.equal(carried, undefined);
         assert(!bar.isFocused() && bar.isVisible());
-        await run('input.value="打开网易邮箱";refresh();$("runTask").click()');
+        await run('input.value="打开示例文档";refresh();$("runTask").click()');
         await until(() => desktopRequests === 3);
         assert(carried.has(0x69));
         driver.typing = () => true;
@@ -620,7 +590,7 @@ app
       assert(await run('$("settings").hidden'));
       await run('input.value="继续";refresh();$("runTask").click()');
     } else
-      await run('input.value="打开网易邮箱";refresh();$("runTask").click()');
+      await run('input.value="打开示例文档";refresh();$("runTask").click()');
     await until(() =>
       run(
         'waiting && panel.dataset.mode==="composer" && $("clarifyOptions").children.length===2 && $("scope").disabled',
@@ -856,49 +826,6 @@ app
       ),
     );
     await snapshot(bar, "zh-Hans");
-    if (beta) {
-      const readLab = () => run('anydive.invoke("windows:beta","read")');
-      const item = (await readLab()).deck[0];
-      const before = desktopRequests;
-      assert.equal(desktopRequests, before);
-      betaRequest = item.prompt;
-      await run('document.querySelector(".betaCard .betaRun").click()');
-      await until(() =>
-        run(
-          '!busy && !!document.querySelector(".betaResult") && $("answer").textContent==="Desktop seen"',
-        ),
-      );
-      assert(!betaRequest && desktopRequests === before + 1);
-      const first = (await readLab()).recent[0];
-      assert.equal(first.seed, item.seed);
-      assert.equal(first.model, "fixture-vision");
-      await run('document.querySelector(".betaGrades button").click()');
-      await until(async () => (await readLab()).recent[0]?.grade === "通过");
-      await snapshot(bar, "beta-review");
-      await run('document.querySelectorAll(".betaNav button")[1].click()');
-      betaRequest = item.prompt;
-      await run('document.querySelector(".betaAgain").click()');
-      await until(
-        async () =>
-          !betaRequest &&
-          (await run(
-            '!busy && document.querySelectorAll(".betaResult").length===2',
-          )),
-      );
-      const repeated = (await readLab()).recent[0];
-      assert.notEqual(first.runId, repeated.runId);
-      assert.equal(repeated.seed, first.seed);
-      assert(!repeated.grade);
-      assert.equal(desktopRequests, before + 2);
-      assert.equal(
-        JSON.parse(fs.readFileSync(path.join(root, "preferences.json"), "utf8"))
-          .models.custom,
-        "Fixture model",
-      );
-      console.log(
-        "Beta startup, isolated preferences, fresh case, manual grade and same-task replay passed.",
-      );
-    }
     invalidBatch = true;
     const beforeRetry = desktopRequests;
     await run('input.value="Check the command";refresh();$("runTask").click()');
@@ -994,23 +921,12 @@ app
     await run('tabs("History")');
     await until(() => run('$("historyRows").querySelector("details")!==null'));
     await snapshot(bar, "history");
-    const rows = (await run('anydive.invoke("history")')).rows;
-    const diagnostics = rows
-      .flatMap((row) => row.events)
-      .filter((e) => e.diagnostics);
-    assert.equal(diagnostics.length > 0, beta);
-    assert(!JSON.stringify(diagnostics).includes("data:image/"));
     await run("showControlHistory(false)");
     assert(!(await run('anydive.invoke("history")')).enabled);
     await run("showControlHistory(true)");
     assert((await run('anydive.invoke("history")')).enabled);
     await run('showControlHistory("clear")');
     assert.equal((await run('anydive.invoke("history")')).rows.length, 0);
-    if (beta)
-      assert.equal(
-        (await run('anydive.invoke("windows:beta","read")')).recent.length,
-        0,
-      );
     await run(
       'tabs("Connection");$("provider").value="deepseek";loadProvider()',
     );

@@ -18,7 +18,7 @@ In Control, normal clicks, typing and sending run immediately, including Enter. 
 
 ## Active window controls
 
-On Windows, recognized DeepSeek and Kimi models can also receive normalized rectangle centers estimated from the screenshot. The local Windows beta enables this for Terra as well. The packaged apps do not include the UI Automation helper. Only a separate source experiment can send foreground control roles and centers using that helper. Screenshots may contain sensitive text. In the beta, later requests within a task can include short readings from earlier screens. Local history includes filtered task context and geometry. Filtering cannot guarantee removal of all sensitive information. The beta keeps separate preferences and history and can copy saved custom gateway and direct DeepSeek settings, including their encrypted credentials, on first launch.
+On Windows, supported DeepSeek and Kimi models can receive the center coordinates of rectangles detected in the screenshot. Screenshots may include sensitive text. Check the selected window or display before starting a task.
 
 On other supported platforms, control matching is local. Optional sharing sends filtered active-window labels and positions alongside images. Hidden names and screenshot pixels can contain private information. Error redaction covers common tokens and configured keys on the model error path. It does not sanitize screenshots, audio, model replies or arbitrary logs.
 

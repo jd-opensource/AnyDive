@@ -23,7 +23,6 @@ contextBridge.exposeInMainWorld("anydive", {
     if (
       [
         "windows:list",
-        "windows:beta",
         "windows:select",
         "voice",
         "save",

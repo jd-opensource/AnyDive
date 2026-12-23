@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%EC%9A%A9%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="macOS용 AnyDive 다운로드"></a>
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.6/AnyDive-0.1.0-preview.6-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%EB%AF%B8%EB%A6%AC%20%EB%B3%B4%EA%B8%B0-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 미리 보기 버전 다운로드"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%EB%AF%B8%EB%A6%AC%20%EB%B3%B4%EA%B8%B0-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 미리 보기 버전 다운로드"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20%EB%AF%B8%EB%A6%AC%20%EB%B3%B4%EA%B8%B0-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 미리 보기 버전 APK 다운로드"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%EB%A1%9C%EB%B4%87%20%EB%8D%B0%EB%AA%A8-3454F5?style=for-the-badge" alt="로봇 데모 체험하기"></a>
   <a href="#community"><img src="https://img.shields.io/badge/WeChat%20%EA%B7%B8%EB%A3%B9-1F7853?style=for-the-badge&amp;logo=wechat&amp;logoColor=white" alt="AnyDive WeChat 그룹 참여하기"></a>
@@ -62,7 +62,7 @@ AnyDive는 **컴퓨터 조작 에이전트**(Computer-Use Agent, CUA)와 **로�
 
 | 원하는 작업 | 시작 가이드 | 필요한 환경 |
 | --- | --- | --- |
-| **실시간 음성으로 컴퓨터 제어**. 간단한 명령부터 여러 앱을 넘나드는 작업까지 지원합니다. | [macOS 설정](#anydive-macos) · [Windows 미리 보기](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6) | Apple Silicon 탑재 Mac 또는 Windows 11 x64 |
+| **실시간 음성으로 컴퓨터 제어**. 간단한 명령부터 여러 앱을 넘나드는 작업까지 지원합니다. | [macOS 설정](#anydive-macos) · [Windows 미리 보기](https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7) | Apple Silicon 탑재 Mac 또는 Windows 11 x64 |
 | **음성이나 텍스트로 Android 스마트폰 제어** | [Android 미리 보기](https://github.com/jd-opensource/AnyDive/releases/tag/android-v0.1.16-preview.1) · [Mac 설정 및 페어링](mobile_anydive/PHONE_EN.md) | Android 13 이상 스마트폰과 Mac |
 | **음성으로 가상 로봇 제어**. 한 팔이나 두 팔로 물체에 접근해 집고 옮깁니다. | [RUA ① · LIBERO 및 RoboDojo](#rua-manipulation) | Linux 시뮬레이션 호스트와 브라우저 |
 | **로봇으로 컴퓨터 조작**. 가상 마우스와 키보드를 사용하는 중에도 지시를 바꿀 수 있습니다. | [RUA ② · ROSWorld](#rua-computer) | NVIDIA GPU 서버와 브라우저 |
@@ -279,7 +279,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="36" height="36" alt=""><br>
       <strong>Windows</strong><br>
       <sub>미리 보기 버전 제공</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.6">Windows 11 x64 미리 보기</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/tag/windows-v0.1.0-preview.7">Windows 11 x64 미리 보기</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="36" height="36" alt=""><br>

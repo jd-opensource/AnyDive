@@ -22,7 +22,6 @@ const windowsBar = (() => {
       ? "结束任务"
       : "End task";
     if (!expanded || busy || voice) closeList();
-    window.updateBetaPanel?.(resumable);
     resizeBar();
   };
   let generation = 0;
@@ -96,11 +95,6 @@ const windowsBar = (() => {
   function init() {
     if (panel.classList.contains("windows")) return;
     panel.classList.add("windows");
-    if (prefs.windowsBeta) {
-      const script = document.createElement("script");
-      script.src = "../beta/panel.js";
-      document.head.append(script);
-    }
     $("vision").remove();
     $("modeBadge").remove();
     $("dryRun").closest("label").remove();

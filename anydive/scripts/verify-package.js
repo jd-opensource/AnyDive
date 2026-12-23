@@ -1,4 +1,4 @@
-const { existsSync } = require("node:fs");
+const { existsSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
 module.exports = async ({
   appOutDir,
@@ -48,26 +48,8 @@ module.exports = async ({
   const entries = require("@electron/asar")
     .listPackage(join(root, "app.asar"))
     .map((s) => s.replaceAll("\\", "/"));
-  const beta =
-    electronPlatformName === "win32" &&
-    packager.config.extraMetadata?.localWindowsBeta === true;
-  const labFiles = [
-    "/beta",
-    "/beta/lab.js",
-    "/beta/cases.js",
-    "/beta/profile.js",
-    "/beta/observations.js",
-    "/beta/panel.js",
-    "/beta/panel.css",
-    "/beta/icon-detail.js",
-    "/beta/icon-regions.js",
-  ];
-  if (beta && !labFiles.every((file) => entries.includes(file)))
-    throw Error("Incomplete local Windows beta");
   const extra = entries.find(
-    (s) =>
-      !(beta && labFiles.includes(s)) &&
-      !/^\/(app|assets|node_modules|package\.json)(\/|$)/.test(s),
+    (s) => !/^\/(app|assets|node_modules|package\.json)(\/|$)/.test(s),
   );
   if (extra || !entries.includes("/app/main.js"))
     throw Error(
@@ -122,8 +104,8 @@ module.exports = async ({
   }
   if (electronPlatformName === "linux") return;
   if (electronPlatformName === "win32") {
-    if (existsSync(join(root, "ControlHints.exe")))
-      throw Error("Unexpected UI Automation helper in Windows package.");
+    if (readdirSync(root).some((file) => /\.exe$/i.test(file)))
+      throw Error("Unexpected executable in Windows resources.");
     if (
       entries.some((s) =>
         /\/(?:preferences\.json|model-profile\.bin|\.env(?:\..*)?|[^/]+\.(?:key|pem|pfx|p12|log))$/i.test(
@@ -133,14 +115,15 @@ module.exports = async ({
     )
       throw Error("Local settings or credentials found in Windows package.");
     if (
-      entries.some((file) =>
-        [
-          "/app/controls/windows.js",
-          "/app/windows/launch.js",
-          "/app/windows/beta-trace.js",
-          "/app/windows/trace-store.js",
-          "/app/voice-prefix.js",
-        ].includes(file),
+      entries.some(
+        (file) =>
+          /^\/app\/windows\/.*-trace\.js$/i.test(file) ||
+          [
+            "/app/controls/windows.js",
+            "/app/windows/launch.js",
+            "/app/windows/trace-store.js",
+            "/app/voice-prefix.js",
+          ].includes(file),
       )
     )
       throw Error("Unexpected development or nonvisual Windows component.");
