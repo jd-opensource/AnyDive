@@ -332,11 +332,12 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
 
 *Участники перечислены в алфавитном порядке по фамилиям.*
 
-Wenzheng Chang<sup>1,5</sup>, Shuai Dong<sup>1,2,3</sup>, Caoyuan Ma<sup>1,7</sup>, Wenqi Shao<sup>1</sup> (руководитель проекта), Haiyuan Wan<sup>1,4</sup>, Jiaqi Wang<sup>1</sup>, Xuehui Wang<sup>1</sup>, Taiqiang Wu<sup>1,4</sup>, Ji Zhao<sup>1,2,6</sup>, Yongfu Zhu<sup>1</sup>
+Wenzheng Chang<sup>1,5</sup>, Shuai Dong<sup>1,2,3</sup>, Caoyuan Ma<sup>1,7</sup>, Wenqi Shao<sup>1</sup> (руководитель проекта), Haiyuan Wan<sup>1,4</sup>, Jiaqi Wang<sup>1</sup>, Xuehui Wang<sup>1</sup>, Taiqiang Wu<sup>1,8</sup>, Ji Zhao<sup>1,2,6</sup>, Yongfu Zhu<sup>1</sup>
 
 <sup>1</sup> JD.com · <sup>2</sup> Shanghai Innovation Institute · <sup>3</sup> Fudan University<br>
 <sup>4</sup> Tsinghua University · <sup>5</sup> Shanghai Jiao Tong University<br>
-<sup>6</sup> University of Science and Technology of China · <sup>7</sup> The University of Tokyo
+<sup>6</sup> University of Science and Technology of China · <sup>7</sup> The University of Tokyo<br>
+<sup>8</sup> The University of Hong Kong
 
 Контакт для связи weqish@gmail.com (Wenqi Shao)
 
@@ -360,6 +361,7 @@ Wenzheng Chang<sup>1,5</sup>, Shuai Dong<sup>1,2,3</sup>, Caoyuan Ma<sup>1,7</su
     <td align="center"><a href="https://github.com/YujieChen8888"><img src="https://github.com/YujieChen8888.png?size=128" width="64" height="64" alt="YujieChen8888"><br><sub><b>YujieChen8888</b></sub></a></td>
     <td align="center"><a href="https://github.com/helloLeila"><img src="https://github.com/helloLeila.png?size=128" width="64" height="64" alt="helloLeila"><br><sub><b>helloLeila</b></sub></a></td>
     <td align="center"><a href="https://github.com/wangxf1987"><img src="https://github.com/wangxf1987.png?size=128" width="64" height="64" alt="wangxf1987"><br><sub><b>wangxf1987</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wutaiqiang"><img src="https://github.com/wutaiqiang.png?size=128" width="64" height="64" alt="wutaiqiang"><br><sub><b>wutaiqiang</b></sub></a></td>
   </tr>
 </table>
 <!-- contributors:end -->

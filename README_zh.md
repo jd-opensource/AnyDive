@@ -332,9 +332,9 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
 
 *贡献者按姓氏的英文字母顺序排列。*
 
-Wenzheng Chang<sup>1,5</sup>、Shuai Dong<sup>1,2,3</sup>、Caoyuan Ma<sup>1,7</sup>、Wenqi Shao<sup>1</sup>（Lead）、Haiyuan Wan<sup>1,4</sup>、Jiaqi Wang<sup>1</sup>、Xuehui Wang<sup>1</sup>、Taiqiang Wu<sup>1,4</sup>、Ji Zhao<sup>1,2,6</sup>、Yongfu Zhu<sup>1</sup>
+Wenzheng Chang<sup>1,5</sup>、Shuai Dong<sup>1,2,3</sup>、Caoyuan Ma<sup>1,7</sup>、Wenqi Shao<sup>1</sup>（Lead）、Haiyuan Wan<sup>1,4</sup>、Jiaqi Wang<sup>1</sup>、Xuehui Wang<sup>1</sup>、Taiqiang Wu<sup>1,8</sup>、Ji Zhao<sup>1,2,6</sup>、Yongfu Zhu<sup>1</sup>
 
-<sup>1</sup> 京东 · <sup>2</sup> 上海创智学院 · <sup>3</sup> 复旦大学 · <sup>4</sup> 清华大学 · <sup>5</sup> 上海交通大学 · <sup>6</sup> 中国科学技术大学 · <sup>7</sup> 东京大学
+<sup>1</sup> 京东 · <sup>2</sup> 上海创智学院 · <sup>3</sup> 复旦大学 · <sup>4</sup> 清华大学 · <sup>5</sup> 上海交通大学 · <sup>6</sup> 中国科学技术大学 · <sup>7</sup> 东京大学 · <sup>8</sup> 香港大学
 
 通讯邮箱：weqish@gmail.com（Wenqi Shao）
 
@@ -358,6 +358,7 @@ Wenzheng Chang<sup>1,5</sup>、Shuai Dong<sup>1,2,3</sup>、Caoyuan Ma<sup>1,7</
     <td align="center"><a href="https://github.com/YujieChen8888"><img src="https://github.com/YujieChen8888.png?size=128" width="64" height="64" alt="YujieChen8888"><br><sub><b>YujieChen8888</b></sub></a></td>
     <td align="center"><a href="https://github.com/helloLeila"><img src="https://github.com/helloLeila.png?size=128" width="64" height="64" alt="helloLeila"><br><sub><b>helloLeila</b></sub></a></td>
     <td align="center"><a href="https://github.com/wangxf1987"><img src="https://github.com/wangxf1987.png?size=128" width="64" height="64" alt="wangxf1987"><br><sub><b>wangxf1987</b></sub></a></td>
+    <td align="center"><a href="https://github.com/wutaiqiang"><img src="https://github.com/wutaiqiang.png?size=128" width="64" height="64" alt="wutaiqiang"><br><sub><b>wutaiqiang</b></sub></a></td>
   </tr>
 </table>
 <!-- contributors:end -->
