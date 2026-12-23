@@ -1742,6 +1742,8 @@ function pilotEnvironment(prepare) {
     sample,
     ...(mac && {
       visualSession: true,
+      voiceActive: () => voice,
+      transcribing: () => !!dictation?.group,
       localModel: pilotProfile() && activeVision().host === "ollama",
       clearCheckpoint: () => journal?.forget(),
     }),
@@ -1876,11 +1878,19 @@ function connect(preparedKey) {
           }),
           pilotEnv: {
             ...(mac && { dialogue: conversationFor(key) }),
-            audit() {
-              const row = journal?.current;
+            audit(text) {
+              // Local Whisper submits directly through the Pilot client.
+              const row =
+                journal?.current ??
+                (mac && voice && !dictation && client === live
+                  ? journal?.start(text, client.model, "voice", key, "Whisper")
+                  : undefined);
               if (!row) return;
               const audit = (entry) => journal.event(row, entry, key);
               const route = visualRoute();
+              if (mac)
+                audit.memory = (kind, stats) =>
+                  journal?.memory(row, kind, stats);
               audit.checkpoint = (state) =>
                 journal.remember(row, state, route, key);
               return audit;
@@ -2640,7 +2650,8 @@ ipcMain.handle("voice", async (_, automatic = false) => {
         }
       },
       level(p) {
-        if (busy) client.pilot?.candidate(p);
+        if (client === live && (busy || (mac && p >= 0.6)))
+          client.pilot?.candidate(p, busy);
         ui("level", p);
       },
       caption(text) {
@@ -2846,6 +2857,7 @@ async function submit(input, voiceMetrics) {
     ui("setup", input);
     return;
   }
+  live?.pilot?.dialogue?.cancelBackground("preempted");
   if (live?.pilot && !busy && !live.pilot.run) cancel();
   else if (live) live.interrupt();
   else cancel();

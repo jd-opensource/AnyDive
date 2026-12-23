@@ -23,6 +23,12 @@ async function showControlHistory(operation) {
     replan: ["重新规划", "Replan"],
     rejected: ["未通过", "Rejected"],
     unverified: ["待核实", "Unverified"],
+    queued: ["等待空闲", "Queued"],
+    preempted: ["已让位给前台", "Yielded to foreground"],
+    cancelled: ["已取消", "Cancelled"],
+    timeout: ["超时", "Timed out"],
+    invalid: ["结果未通过校验", "Invalid result"],
+    success: ["成功", "Succeeded"],
   };
   const state = (s) => (names[s] ? word(...names[s]) : s);
   const elapsed = (ms) =>
@@ -92,8 +98,11 @@ async function showControlHistory(operation) {
           ),
         memory.referenceCalls > 0 &&
           word("指代整理 ", "Reference updates ") + memory.referenceCalls,
-        memory.calls > 0 &&
-          word("记忆用量 ", "Memory usage ") + memory.tokens + " tokens",
+        memory.tokens > 0 &&
+          word("记忆用量 ", "Memory usage ") +
+            (memory.estimatedTokens ? "≈" : "") +
+            memory.tokens +
+            " tokens",
       ]);
       minutes.onchange =
         summary.onchange =
@@ -289,6 +298,35 @@ async function showControlHistory(operation) {
             "p",
             "#" + r.part + " · " + state("retry") + " · " + tr(r.reason),
           );
+      }
+      if (row.memory) {
+        const { context, references, summary } = row.memory;
+        if (context)
+          add(
+            body,
+            "div",
+            join([
+              word("本轮注入指代 ", "References sent ") + context.references,
+              word("注入摘要 ", "Notes sent ") + context.notes,
+            ]),
+          );
+        for (const [label, job] of [
+          [word("后台指代整理", "Reference update"), references],
+          [word("旧对话摘要", "Earlier summary"), summary],
+        ]) {
+          if (!job) continue;
+          add(
+            body,
+            "div",
+            join([
+              label,
+              state(job.status),
+              job.elapsed != null && elapsed(job.elapsed),
+              job.count != null && word("保留 ", "Kept ") + job.count,
+              job.tokens && (job.estimated ? "≈" : "") + job.tokens + " tokens",
+            ]),
+          );
+        }
       }
       if (row.truncated)
         add(body, "p", word("仅显示最后 80 条事件", "Last 80 events shown"));

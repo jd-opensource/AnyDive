@@ -130,7 +130,9 @@ class Pilot {
     this.memory = this.dialogue ?? new Memory();
     this.memorySession = this.dialogue?.session;
   }
-  candidate(probability) {
+  candidate(probability, busy = true) {
+    if (probability >= 0.6) this.dialogue?.cancelBackground("preempted");
+    if (!busy) return;
     this.holdUntil = probability >= 0.6 ? performance.now() + 120 : 0;
   }
   // The last tasks' screenshots and executable command queues never survive
@@ -200,6 +202,7 @@ class Pilot {
     this.speechFrame = null;
   }
   speaking() {
+    this.dialogue?.cancelBackground("preempted");
     this.wire.warm?.();
     if (!this.listening) return;
     this.clearSpeechFrame();
@@ -214,6 +217,7 @@ class Pilot {
       .catch(() => {});
   }
   pause() {
+    this.dialogue?.cancelBackground("preempted");
     this.holdUntil = 0;
     this.run?.abort();
     this.session?.resetView();
@@ -264,8 +268,8 @@ class Pilot {
   }
   close() {
     this.listening = false;
-    this.pause();
     this.dialogue?.cancelBackground();
+    this.pause();
     if (!this.env.dialogue) this.memory.clear();
     this.session = undefined;
     this.taskMemory = this.activeBatch = undefined;
@@ -288,6 +292,7 @@ class Pilot {
     const run = (this.run = new AbortController());
     const signal = run.signal;
     const dialogue = this.dialogue;
+    dialogue?.cancelBackground("preempted");
     if (dialogue?.ready) {
       await dialogue.ready;
       if (signal.aborted || this.run !== run) {
@@ -305,7 +310,7 @@ class Pilot {
       this.wire.previous = null;
     }
     const tr = c.translate;
-    const audit = env.audit?.();
+    const audit = env.audit?.(text);
     const voice = env.voiceMetrics;
     const onset = voice ? this.speechFrame : null;
     this.clearSpeechFrame();
@@ -554,8 +559,12 @@ class Pilot {
         paused,
         uncertain: task?.uncertain,
       });
-      if (status === "answered" && !this.listening)
-        dialogue.schedule(this.wire, c.model);
+      if (status === "answered")
+        dialogue.schedule(this.wire, c.model, {
+          voice: this.listening || env.voiceActive?.(),
+          speaking: env.transcribing,
+          report: audit?.memory,
+        });
     };
     const onAbort = () => {
       settleActive();
@@ -793,34 +802,41 @@ class Pilot {
           remembered = dialogue.context(resume ? this.goal : text, displayKey);
           rememberedDisplay = displayKey;
         }
-        const checkpoint = () => [
-          {
-            role: "user",
-            content: JSON.stringify({
-              conversation: dialogue ? remembered : this.memory.context(),
-              ...(turn && { turn: turn.id }),
-              ...taskContext(
-                this.taskMemory,
-                this.log,
-                this.clarification?.answer,
-              ),
-              ...(windows && screenProgress && { screenProgress }),
-              ...(windows &&
-                this.progress > 0 && { completedSteps: this.progress }),
-              clarification: this.clarification?.answer,
-              request: question ? text : this.goal,
-              ...(task && { task: task.context() }),
-              history: dialogue && question ? [] : this.log.slice(-12),
-              pausedGoal: question ? this.goal : undefined,
-              instruction: question
-                ? "Only answer. Keep the task paused."
-                : dialogue
-                  ? "Act only on request. Resolve omitted app, workspace and pronouns from workingContext and recent turns unless contradicted by the user. Distinguish the intended destination from the currently visible app. Verify focus, target and prior effects on the latest screen before input. Never replay prior submissions."
-                  : "Prior turns are context only. Apply the latest user correction to the current goal. Resume from actual progress. Never replay completed actions.",
-            }),
-          },
-          image,
-        ];
+        const checkpoint = () => {
+          if (dialogue)
+            audit?.memory?.("context", {
+              references: remembered?.workingContext?.references?.length ?? 0,
+              notes: remembered?.earlierNotes?.length ?? 0,
+            });
+          return [
+            {
+              role: "user",
+              content: JSON.stringify({
+                conversation: dialogue ? remembered : this.memory.context(),
+                ...(turn && { turn: turn.id }),
+                ...taskContext(
+                  this.taskMemory,
+                  this.log,
+                  this.clarification?.answer,
+                ),
+                ...(windows && screenProgress && { screenProgress }),
+                ...(windows &&
+                  this.progress > 0 && { completedSteps: this.progress }),
+                clarification: this.clarification?.answer,
+                request: question ? text : this.goal,
+                ...(task && { task: task.context() }),
+                history: dialogue && question ? [] : this.log.slice(-12),
+                pausedGoal: question ? this.goal : undefined,
+                instruction: question
+                  ? "Only answer. Keep the task paused."
+                  : dialogue
+                    ? "Act only on request. Resolve omitted app, workspace and pronouns from workingContext and recent turns unless contradicted by the user. Distinguish the intended destination from the currently visible app. Verify focus, target and prior effects on the latest screen before input. Never replay prior submissions."
+                    : "Prior turns are context only. Apply the latest user correction to the current goal. Resume from actual progress. Never replay completed actions.",
+              }),
+            },
+            image,
+          ];
+        };
         if (i % 12 === 0) {
           this.wire.previous = null;
           if (i) times.chain = "periodic";

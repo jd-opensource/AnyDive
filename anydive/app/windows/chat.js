@@ -207,14 +207,13 @@ class ChatTransport {
   }
   async summarize(model, instructions, input, signal) {
     // Use the same endpoint and provider validation, with no screen, tools or stream executor.
-    const r = await this.send(
+    return this.send(
       { model, instructions, memoryOnly: true, tool_choice: "none" },
       [],
       () => [{ role: "user", content: input }],
       signal,
       {},
     );
-    return { text: r.output[0].content[0].text, tokens: r.usage?.total_tokens };
   }
   warm() {}
   close() {}
@@ -370,6 +369,8 @@ class ChatTransport {
       counts.reasoning_tokens ??= this.inkling.reasoningTokens(usage, counts);
       times.inklingUsage = counts;
     }
+    if (base.memoryOnly)
+      return require("../pilot/memory-reply").memoryReply(message, counts);
     return {
       status: "completed",
       output: [

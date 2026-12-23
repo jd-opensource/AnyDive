@@ -596,6 +596,7 @@ test("a separate post-turn extraction informs a follow-up without changing its i
     return { text: '[{"id":1,"field":"request","kind":"app","quote":"日历"}]' };
   };
   await t.pilot.ask("打开日历");
+  await delay(0);
   assert.equal(request.turns[0].request, "打开日历");
   await t.pilot.ask("找明天上午的会议");
   const cp = t.requests[1].info;
@@ -604,4 +605,58 @@ test("a separate post-turn extraction informs a follow-up without changing its i
   assert.equal(t.actions.length, 0);
   assert.deepEqual(t.errors, []);
   t.pilot.close();
+});
+test("continuous listening yields queued and running memory to speech without waiting for a provider", async (t) => {
+  const { pilot, requests, errors, messages } = setup(
+    'done "ok"',
+    'done "ready"',
+    'done "yes"',
+    'done "done"',
+  );
+  const calls = [],
+    states = [];
+  const late = Promise.withResolvers();
+  pilot.env.audit().memory = (kind, stats) => states.push([kind, stats.status]);
+  pilot.wire.summarize = async (model, r, d, signal) => {
+    calls.push(signal);
+    return late.promise;
+  };
+  pilot.listen();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await pilot.ask("first");
+  t.mock.timers.tick(599);
+  pilot.candidate(0.6, false);
+  assert(!pilot.holdUntil);
+  t.mock.timers.tick(601);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(states.at(-1), ["references", "preempted"]);
+  await pilot.ask("second");
+  pilot.candidate(0.1);
+  t.mock.timers.tick(600);
+  assert.equal(calls.length, 1);
+  pilot.speaking();
+  assert(calls[0].aborted);
+  assert.deepEqual(states.at(-1), ["references", "preempted"]);
+  await pilot.ask("third");
+  assert.equal(
+    requests[2].info.conversation.workingContext.priorRequest,
+    "second",
+  );
+  t.mock.timers.tick(600);
+  assert.equal(calls.length, 2);
+  pilot.candidate(0.92);
+  assert(calls[1].aborted);
+  pilot.env.transcribing = () => true;
+  await pilot.ask("fourth");
+  t.mock.timers.tick(1000);
+  assert.equal(calls.length, 2);
+  assert.equal(messages.length, 4);
+  assert.deepEqual(errors, []);
+  late.resolve({
+    text: '[{"id":2,"field":"request","kind":"topic","quote":"second"}]',
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pilot.dialogue.info().references, 0);
+  assert(!states.some(([, status]) => status === "success"));
+  pilot.close();
 });

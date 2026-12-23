@@ -52,13 +52,12 @@ class Transport {
     });
     if (!res.ok) throw Error("Summary unavailable");
     const r = await res.json();
-    if (r.status !== "completed") throw Error("Incomplete summary");
-    return {
-      text: r.output
-        .find((o) => o.type === "message")
-        ?.content.find((c) => c.type === "output_text")?.text,
-      tokens: r.usage?.total_tokens,
-    };
+    signal.throwIfAborted();
+    if (r.status !== "completed" || r.error) throw Error("Incomplete summary");
+    const output = r.output.filter((o) => o.type !== "reasoning");
+    if (output.length !== 1 || output[0].type !== "message")
+      throw Error("Unexpected memory output");
+    return require("./memory-reply").memoryReply(output[0], r.usage);
   }
   warm() {
     if (this.http || this.opening || this.ws?.readyState === 1) return;

@@ -67,6 +67,11 @@ class ControlHistory {
           if (!Array.isArray(stored)) return;
           for (const row of stored) {
             if (row.state === "running") row.state = "interrupted";
+            for (const key of ["references", "summary"]) {
+              const job = row.memory?.[key];
+              if (["queued", "running"].includes(job?.status))
+                job.status = "interrupted";
+            }
             for (const event of row.events ?? []) {
               event.commands = commands(event.commands);
               event.discarded = commands(event.discarded);
@@ -206,6 +211,39 @@ class ControlHistory {
     this.rows.length = Math.min(this.rows.length, limit);
     this.changed();
     return row;
+  }
+  // A background request can finish after the next row was opened. Only
+  // update its original row and never recreate a cleared or evicted record.
+  memory(row, kind, stats) {
+    if (!row || !this.enabled || !this.rows.includes(row)) return;
+    const count = (n) => Number.isSafeInteger(n) && n >= 0;
+    if (kind === "context") {
+      if (!count(stats.references) || !count(stats.notes)) return;
+      row.memory ??= {};
+      row.memory.context = { references: stats.references, notes: stats.notes };
+    } else {
+      if (
+        !["summary", "references"].includes(kind) ||
+        ![
+          "queued",
+          "running",
+          "preempted",
+          "cancelled",
+          "timeout",
+          "failed",
+          "invalid",
+          "success",
+        ].includes(stats.status)
+      )
+        return;
+      const job = { status: stats.status };
+      for (const key of ["elapsed", "tokens", "count"])
+        if (count(stats[key])) job[key] = stats[key];
+      if (job.tokens && stats.estimated === true) job.estimated = true;
+      row.memory ??= {};
+      row.memory[kind] = job;
+    }
+    this.changed();
   }
   voice(row, text, metrics, key = "") {
     if (!row || !metrics) return;

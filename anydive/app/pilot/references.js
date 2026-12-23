@@ -63,12 +63,9 @@ function validate(items, rows) {
   return out;
 }
 function parse(text, rows) {
-  if (typeof text !== "string" || text.length > 5000) return [];
-  return validate(
-    JSON.parse(
-      text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, ""),
-    ),
-    rows,
-  );
+  const list = require("./memory-reply").memoryList(text);
+  const items = validate(list, rows);
+  if (list.length && !items.length) throw Error("Invalid references");
+  return items;
 }
 module.exports = { instructions, sources, validate, parse };

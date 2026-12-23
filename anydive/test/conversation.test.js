@@ -238,7 +238,14 @@ test("display and target scope hints; saved text never contains raw click coordi
 test("history UI updates only conversation settings and disables disk recovery with paused logging", async () => {
   const vm = require("node:vm");
   const elements = new Map();
-  const item = () => ({ setAttribute() {}, append() {}, replaceChildren() {} });
+  const rendered = [];
+  const item = () => ({
+    setAttribute() {},
+    append(el) {
+      rendered.push(el.textContent);
+    },
+    replaceChildren() {},
+  });
   const $ = (k) => {
     if (!elements.has(k)) elements.set(k, item());
     return elements.get(k);
@@ -260,7 +267,25 @@ test("history UI updates only conversation settings and disables disk recovery w
           return {
             enabled: op !== false,
             durable: true,
-            rows: [],
+            rows: [
+              {
+                input: "fixture",
+                time: now,
+                events: [],
+                state: "done",
+                memory: {
+                  context: { references: 1, notes: 0 },
+                  references: {
+                    status: "success",
+                    count: 3,
+                    elapsed: 85,
+                    tokens: 150,
+                    estimated: true,
+                  },
+                  summary: { status: "preempted" },
+                },
+              },
+            ],
             memory: {
               minutes: 60,
               summarize: true,
@@ -274,6 +299,12 @@ test("history UI updates only conversation settings and disables disk recovery w
     },
   );
   await render();
+  assert.match(rendered.join(" "), /本轮注入指代 1 · 注入摘要 0/);
+  assert.match(
+    rendered.join(" "),
+    /后台指代整理 · 成功 · 85 ms · 保留 3 · ≈150 tokens/,
+  );
+  assert.match(rendered.join(" "), /旧对话摘要 · 已让位给前台/);
   assert.equal($("memoryMinutes").value, "60");
   assert.equal($("memoryRestore").disabled, false);
   assert.match($("memoryCount").textContent, /7\/30/);
@@ -490,6 +521,7 @@ test("reference extraction survives summary scheduling after turn 30 and respect
     },
     "test",
   );
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert(!signal.aborted);
   updated.resolve({
     text: '[{"id":31,"field":"request","kind":"app","quote":"日历"}]',
@@ -498,5 +530,108 @@ test("reference extraction survives summary scheduling after turn 30 and respect
   assert.equal(c.context().workingContext.references[0].quote, "日历");
   add(c, "改用邮件");
   assert.equal(c.context().workingContext.references, undefined);
+  c.clear();
+});
+test("memory updates share one slot, preserve excerpts, and yield a running summary to speech", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = new Conversation();
+  for (let i = 0; i < 31; i++) add(c, "turn " + i);
+  const gate = Promise.withResolvers();
+  const jobs = [],
+    events = [];
+  const report = (kind, stats) => events.push({ kind, ...stats });
+  c.schedule(
+    {
+      summarize: (model, r, d, signal) => {
+        jobs.push({ model, signal, body: JSON.parse(d) });
+        return jobs.length === 1 ? gate.promise : new Promise(() => {});
+      },
+    },
+    "selected",
+    { voice: true, report },
+  );
+  t.mock.timers.tick(600);
+  t.mock.timers.tick(5000);
+  assert.equal(jobs.length, 1);
+  gate.resolve({ text: "```json\n[]\n```", tokens: 7 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(events.at(-2).status, "success");
+  assert.equal(events.at(-2).count, 0);
+  t.mock.timers.tick(2500);
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[1].model, "selected");
+  assert.equal(jobs[1].body.turns[0].id, 1);
+  c.cancelBackground("preempted");
+  assert(jobs[1].signal.aborted);
+  assert.equal(events.at(-1).kind, "summary");
+  assert.equal(events.at(-1).status, "preempted");
+  assert.equal(c.info().queued, 1);
+  c.clear();
+});
+
+test("timeouts, invalid source spans, provider failure and opt-out never inject stale results", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = new Conversation();
+  add(c, "open Calendar");
+  const events = [];
+  const report = (kind, stats) => events.push(stats);
+  const late = Promise.withResolvers();
+  let signal;
+  const p = c.maintain(
+    {
+      summarize: (_, r, d, s) => {
+        signal = s;
+        return late.promise;
+      },
+    },
+    "model",
+    report,
+  );
+  t.mock.timers.tick(12000);
+  assert(signal.aborted);
+  assert.equal(events.at(-1).status, "timeout");
+  late.resolve({
+    text: '[{"id":1,"field":"request","kind":"app","quote":"Calendar"}]',
+  });
+  await p;
+  assert.equal(events.at(-1).status, "timeout");
+  await c.maintain(
+    {
+      summarize: async () => ({
+        text: '[{"id":1,"field":"request","kind":"app","quote":"Invented"}]',
+        tokens: 23,
+      }),
+    },
+    "model",
+    report,
+  );
+  assert.equal(events.at(-1).status, "invalid");
+  assert.equal(events.at(-1).tokens, 23);
+  await c.maintain(
+    {
+      summarize: async () => {
+        throw Error("private provider details");
+      },
+    },
+    "model",
+    report,
+  );
+  assert.equal(events.at(-1).status, "failed");
+  assert.doesNotMatch(JSON.stringify(events), /private|Calendar|Invented/);
+  assert.equal(c.context().workingContext.references, undefined);
+  let calls = 0;
+  c.schedule(
+    {
+      summarize: async () => {
+        calls++;
+      },
+    },
+    "model",
+    { voice: true, report },
+  );
+  c.configure({ summarize: false });
+  t.mock.timers.tick(1000);
+  assert.equal(events.at(-1).status, "cancelled");
+  assert.equal(calls, 0);
   c.clear();
 });
