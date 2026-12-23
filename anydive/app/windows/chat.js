@@ -43,6 +43,7 @@ function output(
   tools,
   streamed = false,
   allowQuestions = false,
+  allowCommandArray = false,
 ) {
   const invalid = () => {
     throw Error("Invalid response from custom gateway.");
@@ -78,6 +79,21 @@ function output(
       args = JSON.parse(call.function.arguments);
     } catch {
       malformed();
+    }
+    // Inkling sometimes returns one string per line. Only normalize a
+    // complete desktop tool call, then apply the usual DSL checks.
+    if (allowCommandArray && !streamed && Array.isArray(args?.commands)) {
+      const lines = args.commands;
+      if (
+        !lines.length ||
+        lines.length > 16 ||
+        !lines.every(
+          (line) =>
+            typeof line === "string" && line.trim() && !/[\r\n]/.test(line),
+        )
+      )
+        malformed();
+      args.commands = lines.join("\n");
     }
     if (
       typeof args?.commands !== "string" ||
@@ -203,7 +219,7 @@ class ChatTransport {
           parallel_tool_calls: false,
         }),
       };
-      this.configureRequest?.(request);
+      this.configureRequest?.(request, base);
       return this.request(this.url, {
         method: "POST",
         redirect: "error",
@@ -246,18 +262,39 @@ class ChatTransport {
         },
       );
     let usage;
-    const message = await readMessage(
+    const read = this.inkling?.read ?? readMessage;
+    const message = await read(
       res,
       limit,
       null,
       this.label ?? "custom gateway",
-      (value) => (usage = value),
+      (value) => {
+        usage = value;
+        if (this.inkling) {
+          const counts = tokenUsage(value, request, {});
+          if (!counts.estimated) {
+            counts.reasoning_tokens = this.inkling.reasoningTokens(
+              value,
+              counts,
+            );
+            times.inklingUsage = counts;
+          }
+        }
+      },
       toolRequest && stream && this.feed
         ? (call) => this.feed(call, stream, times, start, status)
         : undefined,
     );
     limit.throwIfAborted();
     times.network = performance.now() - start;
+    const counts =
+      times.inklingUsage && this.inkling
+        ? times.inklingUsage
+        : tokenUsage(usage, request, message);
+    if (this.inkling) {
+      counts.reasoning_tokens ??= this.inkling.reasoningTokens(usage, counts);
+      times.inklingUsage = counts;
+    }
     return {
       status: "completed",
       output: [
@@ -267,9 +304,10 @@ class ChatTransport {
           toolRequest,
           stream?.started,
           base.allowQuestions,
+          this.allowCommandArray,
         ),
       ],
-      usage: tokenUsage(usage, request, message),
+      usage: counts,
     };
   }
 }

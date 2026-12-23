@@ -92,6 +92,7 @@ async function readMessage(
   label = "the model",
   onUsage,
   onToolDelta,
+  normalizeChunk,
 ) {
   const type = response.headers?.get?.("content-type") ?? "";
   if (!/^\s*text\/event-stream\s*(?:;|$)/i.test(type)) {
@@ -132,8 +133,9 @@ async function readMessage(
   let call,
     generation,
     finished = false;
-  for await (const chunk of events(response.body, signal)) {
+  for await (const raw of events(response.body, signal)) {
     signal?.throwIfAborted();
+    const chunk = normalizeChunk ? normalizeChunk(raw) : raw;
     if (chunk?.error != null || chunk?.type === "error")
       throw Error("The model stream failed.");
     if (!Array.isArray(chunk?.choices)) invalid();

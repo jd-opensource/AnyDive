@@ -133,6 +133,10 @@ async function showControlHistory(operation) {
       const box = add(rows, "details"),
         title = add(box, "summary");
       const tokens = row.events.reduce((n, e) => n + e.tokens, 0);
+      const inklingTurns = row.events.filter((e) => e.inklingMode);
+      const reported = inklingTurns.filter((e) => e.reasoningTokens != null);
+      const reasoning = reported.reduce((sum, e) => sum + e.reasoningTokens, 0);
+      const partial = row.truncated || reported.length < inklingTurns.length;
       const count = row.events.reduce((n, e) => n + (e.completed || 0), 0);
       const when = new Date(row.time);
       const time =
@@ -158,12 +162,18 @@ async function showControlHistory(operation) {
         join([
           row.model,
           row.elapsed != null && elapsed(row.elapsed),
+          row.events.some((e) => e.inklingMode && !e.tokens) &&
+            word("部分用量未知", "Partial usage"),
           count ? count + word(" 步", count === 1 ? " step" : " steps") : "",
           tokens
             ? (row.events.some((e) => e.estimated) ? "≈" : "") +
               tokens +
               " tokens"
             : "",
+          reported.length > 0 &&
+            (partial
+              ? word("已知推理 ", "Reported reasoning ")
+              : word("其中推理 ", "Of which reasoning ")) + reasoning,
         ]),
         "historyMeta",
       );
@@ -207,7 +217,16 @@ async function showControlHistory(operation) {
                 "/" +
                 e.requested,
             e.elapsed != null && elapsed(e.elapsed),
+            e.inklingMode === "fallback" &&
+              word("非流式重试", "Non-streaming retry"),
             e.tokens && (e.estimated ? "≈" : "") + e.tokens + " tokens",
+            e.inklingMode && !e.tokens && word("用量未知", "Usage unavailable"),
+            e.inputTokens != null && word("输入 ", "In ") + e.inputTokens,
+            e.outputTokens != null && word("输出 ", "Out ") + e.outputTokens,
+            e.inklingMode &&
+              (e.reasoningTokens != null
+                ? word("其中推理 ", "Of which reasoning ") + e.reasoningTokens
+                : word("推理用量未知", "Reasoning unavailable")),
           ]),
           e.state,
         );

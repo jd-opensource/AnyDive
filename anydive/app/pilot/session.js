@@ -379,6 +379,7 @@ class Pilot {
       pointerReplanned = true;
       return true;
     };
+    let retryInkling = false;
     const finish = (answer) => {
       // Gateways can answer an interruption in text or with desktop done.
       // Both leave the task resumable until a new action or clarification.
@@ -587,6 +588,8 @@ class Pilot {
           revision,
         );
         let r, call, answer;
+        const fallback = retryInkling;
+        retryInkling = false;
         // Keep the display trace separate from checkpoints, memory and stats.
         // A superseded turn must never update the replacement task's UI.
         const trace = (state, error) => {
@@ -610,10 +613,17 @@ class Pilot {
               error instanceof WindowsInputError ? error.win32Error : undefined,
             detail: error?.hint || error?.message,
           };
+          const usage = r?.usage ?? times.inklingUsage;
           audit?.({
             ...entry,
-            tokens: r?.usage?.total_tokens ?? 0,
-            estimated: r?.usage?.estimated,
+            tokens: usage?.total_tokens ?? 0,
+            estimated: usage?.estimated,
+            ...(this.wire.inkling && {
+              inputTokens: usage?.input_tokens,
+              outputTokens: usage?.output_tokens,
+              reasoningTokens: usage?.reasoning_tokens,
+              inklingMode: fallback ? "fallback" : "stream",
+            }),
           });
           if (this.run === run) env.trace?.(entry);
         };
@@ -625,7 +635,7 @@ class Pilot {
             detail: question ? text : this.goal,
           });
           r = await this.wire.send(
-            base,
+            fallback ? { ...base, inklingFallback: true } : base,
             output ? [output, image] : [],
             checkpoint,
             stream.signal,
@@ -651,6 +661,37 @@ class Pilot {
           }
         } catch (error) {
           await stream.cancel();
+          if (this.wire.inkling) {
+            spent += times.inklingUsage?.total_tokens ?? 0;
+            // Never replay a broken stream. Only retry on a fresh frame with
+            // no inputs sent or a fully accounted-for early prefix.
+            if (
+              !combined.aborted &&
+              !stream.error &&
+              !fallback &&
+              error instanceof this.wire.inkling.StreamFault &&
+              (!stream.started ||
+                (stream.receipt.completed > 0 &&
+                  stream.receipt.remaining === 0))
+            ) {
+              if (stream.started) {
+                this.progress += stream.receipt.completed;
+                acted = true;
+              }
+              trace(stream.started ? "replan" : "retry", error);
+              this.log.push({
+                error: stream.started
+                  ? "Stream interrupted. The completed prefix in history already ran. Check the new screen. Do not repeat completed actions."
+                  : "Stream interrupted before any actions. Use the new full screen to continue.",
+              });
+              this.log = this.log.slice(-12);
+              this.wire.previous = null;
+              output = undefined;
+              cap.fence();
+              retryInkling = true;
+              continue;
+            }
+          }
           if (
             !combined.aborted &&
             (stream.error instanceof Reobserve ||

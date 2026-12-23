@@ -285,6 +285,7 @@
                   ><select id="visionChoice"></select
                 ></label>
               </div>
+              <select class="savedEndpoint" id="visionSaved" hidden></select>
               <label class="pilotKey" id="visionBaseRow"
                 ><span id="visionBaseLabel">Base URL · Chat Completions</span
                 ><input
@@ -312,6 +313,15 @@
                 ><span>API key</span
                 ><input type="password" autocomplete="off" id="pilotKey"
               /></label>
+              <div class="keyOptions" id="visionKeyOptions" hidden>
+                <label
+                  ><input type="checkbox" id="visionRemember" checked /><span
+                    id="visionRememberText"
+                  ></span
+                ></label>
+                <button type="button" id="visionForget" hidden></button>
+              </div>
+              <p class="keyNotice" id="visionNotice" hidden></p>
               <div class="pilotCheck">
                 <span id="visionURL"></span
                 ><button id="getPilotModels" type="button">Load models</button>
@@ -343,6 +353,7 @@
                   ><select id="voiceChoice"></select
                 ></label>
               </div>
+              <select class="savedEndpoint" id="voiceSaved" hidden></select>
               <div id="customVoiceFields">
                 <label class="pilotKey"
                   ><span>Base URL · Realtime</span
@@ -376,6 +387,23 @@
                   autocomplete="off"
                   spellcheck="false"
               /></label>
+              <label id="gatewayVoiceKeyRow" class="pilotKey"
+                ><span id="gatewayKeyLabel">OhMyGPT API key</span
+                ><input
+                  type="password"
+                  id="gatewaySpeechKey"
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <div class="keyOptions" id="voiceKeyOptions" hidden>
+                <label
+                  ><input type="checkbox" id="voiceRemember" checked /><span
+                    id="voiceRememberText"
+                  ></span
+                ></label>
+                <button type="button" id="voiceForget" hidden></button>
+              </div>
+              <p class="keyNotice" id="voiceNotice" hidden></p>
               <div class="pilotCheck" id="voiceCheckRow">
                 <span id="voiceURL"></span
                 ><button id="checkPilotVoice" type="button">Test voice</button>
@@ -390,14 +418,6 @@
                   <option value="cdn">CDN · apic1.ohmycdn.com</option>
                 </select>
               </div>
-              <label class="pilotKey"
-                ><span id="gatewayKeyLabel">OhMyGPT API key</span
-                ><input
-                  type="password"
-                  id="gatewaySpeechKey"
-                  autocomplete="off"
-                  spellcheck="false"
-              /></label>
             </div>
             <details id="pilotExtras">
               <summary id="pilotExtrasLabel">Language & playback</summary>
@@ -694,6 +714,7 @@
     <script src="windows/bar.js"></script>
     <script src="pilot/reasoning.js"></script>
     <script src="history-view.js"></script>
+    <script src="pilot/account-ui.js"></script>
     <script src="setup.js"></script>
     <script src="setup-guide.js"></script>
   </body>

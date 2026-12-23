@@ -139,6 +139,21 @@ class ControlHistory {
       answer: clean(item.answer, key),
       tokens: Number(raw.tokens) || 0,
       estimated: !!raw.estimated,
+      ...(["stream", "fallback"].includes(raw.inklingMode) && {
+        inklingMode: raw.inklingMode,
+        inputTokens: Number.isSafeInteger(raw.inputTokens)
+          ? raw.inputTokens
+          : undefined,
+        reasoningTokens:
+          Number.isSafeInteger(raw.reasoningTokens) &&
+          raw.reasoningTokens >= 0 &&
+          raw.reasoningTokens <= (raw.outputTokens ?? raw.tokens)
+            ? raw.reasoningTokens
+            : undefined,
+        outputTokens: Number.isSafeInteger(raw.outputTokens)
+          ? raw.outputTokens
+          : undefined,
+      }),
     };
     // Replace in-flight entries only within the same task and frame.
     const last = row.events.at(-1);

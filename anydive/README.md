@@ -77,7 +77,11 @@ The official connection defaults to `gpt-realtime-2.1` for speech. Using the mic
 
 Select **Pilot · Vision & voice** in Settings → Connection. Choose a task provider independently of voice. Use **Load models** or enter a model ID. Vision needs both image input and tool calls. Presets cover DeepSeek, OhMyGPT, OpenAI, Google Gemini and Qwen. **Custom URL** accepts an OpenAI-compatible Chat Completions base URL. Ollama lists installed local models only. Text-only models work with Vision off.
 
-For voice, choose Apple Speech, OpenAI, OhMyGPT, a compatible Realtime WebSocket base URL, or Off. **Test voice** opens a session without using your microphone. Both OhMyGPT roles use the selected route and one session key. Manual Pilot keys expire on quit. Save the connection, then enable Vision.
+For voice, choose Apple Speech, OpenAI, OhMyGPT, a compatible Realtime WebSocket base URL, or Off. **Test voice** opens a session without using your microphone. Both OhMyGPT roles use the selected route. Enter vision and voice keys separately. Save the connection, then enable Vision.
+
+**Remember key** is on by default on macOS. Pilot encrypts each manual key locally and binds it to the provider, full API base URL and role. Leave the key blank to reuse it. To keep a key for this session only, uncheck the option and save. This also removes the saved copy for that connection. Use **Remove saved key** to forget a key immediately. Saved endpoints and model choices remain available.
+
+For `thinkingmachines/Inkling-2-Small`, choose a compatible vision endpoint. Thinking defaults to Minimal. History shows reported input and output tokens, including the reasoning portion when available. A recoverable stream failure can trigger one non-streaming retry on a fresh screenshot when completed actions are known.
 
 **Apple Speech on Mac.** Choose Apple Speech under Voice input, select a language and check support. Grant microphone and speech recognition access when prompted. Recognition stays on device without online fallback. The selected vision provider still receives transcripts and screen images when Vision is enabled.
 

@@ -1,4 +1,20 @@
 const { contextBridge, ipcRenderer: ipc } = require("electron");
+if (process.platform === "darwin") {
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (
+        e.isTrusted &&
+        e.button === 0 &&
+        e.target?.closest?.(
+          "#settings input:not(:disabled), #settings textarea:not(:disabled)",
+        )
+      )
+        ipc.send("settings-edit-focus");
+    },
+    true,
+  );
+}
 contextBridge.exposeInMainWorld("anydive", {
   on: (name, fn) => {
     if (["ui", "mark", "clear"].includes(name))
@@ -45,6 +61,7 @@ contextBridge.exposeInMainWorld("anydive", {
         "routerModels",
         "gatewayModels",
         "pilotCatalog",
+        "forgetPilotKey",
         "checkPilotVoice",
         "permissions",
         "testScreen",
