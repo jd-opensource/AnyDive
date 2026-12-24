@@ -104,6 +104,7 @@ function setup(...commands) {
           },
           click: (p) => actions.push(p),
           press: (key) => actions.push(key),
+          scroll: (dy) => actions.push(dy),
           type: (t) => actions.push(t),
         },
         approve: () => assert.fail("no routine prompts"),
@@ -476,7 +477,10 @@ test("Pilot reconnects without replay, accepts a fresh goal and retains earlier 
   assert.equal(info.conversation.previousTurns[0].request, "打开 Safari");
   assert.equal(memory.paused, undefined);
   await b.pilot.ask("为什么刚才 Safari 没打开");
-  assert.equal(b.requests[1].base.tool_choice, "none");
+  assert.equal(b.requests[1].base.tool_choice, undefined);
+  assert(!("pausedGoal" in b.requests[1].info));
+  assert.equal(b.pilot.pending, false);
+  assert.equal(b.pilot.goal, "");
   assert.equal(b.requests[1].info.conversation.previousTurns.length, 2);
   assert.equal(b.actions.length, 0);
   assert.equal(memory.turns.length, 3);
@@ -659,4 +663,196 @@ test("continuous listening yields queued and running memory to speech without wa
   assert.equal(pilot.dialogue.info().references, 0);
   assert(!states.some(([, status]) => status === "success"));
   pilot.close();
+});
+
+test("unchanged scroll batches get hints once per receipt and reset on movement, missing samples and corrections", () => {
+  const v = new VisualSession("read");
+  const complete = (frame) =>
+    v.complete(
+      { frame, completed: 2 },
+      parse("scroll 600\nscroll -3000"),
+      gray(),
+    );
+  complete(1);
+  assert.equal(v.feedback(gray()).stalledScrolls, 1);
+  assert.equal(v.feedback(gray()).stalledScrolls, 1);
+  complete(2);
+  assert.match(v.feedback(gray()).hint, /scrollable pane/);
+  complete(3);
+  v.feedback(gray());
+  assert(v.reviewScroll);
+  assert(!v.scrollLoop(parse("move 400,600\nscroll -500")));
+  assert(!v.scrollLoop(parse("press pagedown")));
+  assert.equal(v.scrollLoop(parse("scroll 500")).pause, false);
+  assert.equal(v.feedback(gray(30)).stalledScrolls, undefined);
+  assert(!v.reviewScroll);
+  complete(4);
+  assert.equal(v.feedback(gray()).stalledScrolls, 1);
+  complete(5);
+  assert.equal(v.feedback(undefined).stalledScrolls, undefined);
+  complete(6);
+  assert.equal(v.feedback(gray()).stalledScrolls, 1);
+  v.correct("other page");
+  assert.equal(v.feedback(gray()), undefined);
+  assert(!v.reviewScroll);
+});
+
+test("stalled scroll is held before a streamed prefix, then a targeted move and scroll can proceed", async () => {
+  const t = setup(
+    "scroll -400",
+    "scroll -600",
+    "scroll 700",
+    (stream) => {
+      stream.feed("c4", "scroll -3000\n");
+      assert(!stream.started);
+      return batch(4, "scroll -3000");
+    },
+    "move 500,500 fast\nscroll -500",
+    'done "read"',
+  );
+  await t.pilot.ask("read more");
+  assert.deepEqual(t.errors, []);
+  assert.deepEqual(t.actions, [-400, -600, 700, -500]);
+  assert.equal(t.requests[3].meta.visualFeedback.stalledScrolls, 3);
+  assert.match(t.requests[4].info.history.at(-1).error, /Scroll skipped/);
+  assert(
+    t.events.some(
+      (e) =>
+        e.state === "replan" &&
+        e.timing?.stalledScrolls === 3 &&
+        e.timing?.dispatch === "none",
+    ),
+  );
+  assert.deepEqual(t.messages, ["read"]);
+});
+
+test("blind changes in scroll direction and magnitude cannot exhaust the task budget on a static page", async () => {
+  const t = setup(
+    "scroll -400",
+    "scroll -600",
+    "scroll 700",
+    "scroll -800",
+    "scroll -3000\nscroll -3000",
+  );
+  await t.pilot.ask("read more");
+  assert.deepEqual(t.errors, []);
+  assert.deepEqual(t.actions, [-400, -600, 700]);
+  assert.equal(t.requests.length, 5);
+  assert.match(t.messages[0], /Paused.*Scrolling/);
+  assert(t.pilot.pending);
+});
+
+test("progressing pages allow repeated scrolling without a replan", async () => {
+  const t = setup(...Array(7).fill("scroll -600"), 'done "read"');
+  let n = 0;
+  t.pilot.env.sample = () => gray(12 * n++);
+  await t.pilot.ask("read more");
+  assert.deepEqual(t.errors, []);
+  assert.equal(t.actions.length, 7);
+  assert(!t.requests.some((r) => r.meta.visualFeedback?.stalledScrolls));
+  assert.deepEqual(t.messages, ["read"]);
+});
+
+test("unchanged pages cannot loop forever by inserting a move before every wheel event", async () => {
+  const t = setup(...Array(7).fill("move 250,300 fast\nscroll -600"));
+  await t.pilot.ask("read the list");
+  assert.deepEqual(t.errors, []);
+  assert.equal(t.actions.length, 5);
+  assert.equal(t.requests.length, 7);
+  assert.match(t.messages[0], /Paused.*Scrolling/);
+  assert(t.pilot.pending);
+  t.pilot.close();
+});
+
+test("a spoken aside keeps real paused progress while completion retires it even across reconnects", async () => {
+  const { Conversation } = require("../app/pilot/conversation");
+  const memory = new Conversation();
+  const plain = () => ({
+    status: "completed",
+    output: [{ type: "message", content: [{ text: "目前已切换一次焦点。" }] }],
+  });
+  const t = setup(
+    memory,
+    "press tab",
+    () => {
+      t.pilot.pause();
+      throw Error("interrupted");
+    },
+    plain,
+    'done "已确认"',
+  );
+  t.pilot.c.askUser = assert.fail;
+  await t.pilot.ask("切换焦点");
+  const original = structuredClone(memory.paused);
+  assert.equal(original.progress, 1);
+  t.pilot.env.voiceMetrics = { start: performance.now() };
+  await t.pilot.ask("进度如何？");
+  const { base, info } = t.requests[2];
+  assert.equal(base.tool_choice, undefined);
+  assert.equal(info.pausedGoal, "切换焦点");
+  assert.equal(info.request, "进度如何？");
+  assert.deepEqual(memory.paused.updates, original.updates);
+  assert.deepEqual(t.saved.at(-1).updates, original.updates);
+  assert.equal(memory.paused.id, original.id);
+  assert.equal(memory.paused.progress, 1);
+  assert.equal(t.pilot.goal, "切换焦点");
+  assert.equal(memory.turns.at(-1).status, "answered");
+  await t.pilot.ask("继续");
+  assert.equal(t.requests[3].info.request, "切换焦点");
+  assert.equal(memory.paused, undefined);
+  assert.equal(t.pilot.pending, false);
+  assert.equal(t.pilot.goal, "");
+  assert.equal(t.actions.length, 1);
+  assert.deepEqual(t.errors, []);
+  t.pilot.close();
+  const b = setup(memory, plain);
+  await b.pilot.ask("为什么你不能点开");
+  assert(!("pausedGoal" in b.requests[0].info));
+  assert.equal(
+    b.requests[0].info.conversation.previousTurns.at(-1).answer,
+    "已确认",
+  );
+  await b.pilot.ask("继续");
+  assert.equal(b.messages.at(-1), "No task is paused.");
+  assert.equal(b.requests.length, 1);
+  b.pilot.close();
+  memory.clear();
+});
+test("an explicit no-action instruction rejects an unexpected click without inventing a paused task", async () => {
+  const t = setup('done "已完成"', "click 10,20");
+  await t.pilot.ask("打开浏览器");
+  await t.pilot.ask("只回答，不要操作。当前是什么页面？");
+  assert.equal(t.requests[1].base.tool_choice, "none");
+  assert(!("pausedGoal" in t.requests[1].info));
+  assert.equal(t.messages.at(-1), "No actions taken.");
+  assert.deepEqual(t.actions, []);
+  assert.equal(t.pilot.pending, false);
+  t.pilot.close();
+});
+
+test("a question phrased as a new instruction can take action on a genuine pause and finish it", async () => {
+  const { Conversation } = require("../app/pilot/conversation");
+  const memory = new Conversation();
+  const t = setup(
+    memory,
+    () => {
+      t.pilot.pause();
+      throw Error("interrupted");
+    },
+    "click 120,300",
+    'done "已打开原文"',
+  );
+  t.pilot.c.askUser = assert.fail;
+  await t.pilot.ask("查一下这篇论文");
+  assert(memory.paused);
+  await t.pilot.ask("你去找一下这个paperok吗");
+  assert.equal(t.requests[1].base.tool_choice, undefined);
+  assert.equal(t.requests[1].info.pausedGoal, "查一下这篇论文");
+  assert.equal(t.actions.length, 1);
+  assert(!("pausedGoal" in t.requests[2].info));
+  assert.equal(t.pilot.pending, false);
+  assert.equal(memory.paused, undefined);
+  assert.deepEqual(t.errors, []);
+  t.pilot.close();
+  memory.clear();
 });

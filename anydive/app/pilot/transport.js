@@ -45,12 +45,15 @@ class Transport {
       body: JSON.stringify({
         model,
         instructions,
-        input,
+        input: Array.isArray(input)
+          ? [{ role: "user", content: input }]
+          : input,
         store: false,
         max_output_tokens: 1600,
       }),
     });
-    if (!res.ok) throw Error("Summary unavailable");
+    if (!res.ok)
+      throw Object.assign(Error("Summary unavailable"), { status: res.status });
     const r = await res.json();
     signal.throwIfAborted();
     if (r.status !== "completed" || r.error) throw Error("Incomplete summary");
@@ -233,7 +236,8 @@ class Transport {
           times.connect = performance.now() - start;
           times.transport = "WS";
           // Only a matching next tool result on the same task/configuration
-          // can extend this response. Old screenshots are never saved for comparison.
+          // can extend this response. A delta already inherits the past
+          // images, so only independent checkpoints resend compact history.
           const signature = JSON.stringify([
             options,
             times.taskId,

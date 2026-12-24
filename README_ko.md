@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%EC%9A%A9%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="macOS용 AnyDive 다운로드"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%EC%9A%A9%20%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="macOS용 AnyDive 다운로드"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%EB%AF%B8%EB%A6%AC%20%EB%B3%B4%EA%B8%B0-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 미리 보기 버전 다운로드"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20%EB%AF%B8%EB%A6%AC%20%EB%B3%B4%EA%B8%B0-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android 미리 보기 버전 APK 다운로드"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%EB%A1%9C%EB%B4%87%20%EB%8D%B0%EB%AA%A8-3454F5?style=for-the-badge" alt="로봇 데모 체험하기"></a>
@@ -37,7 +37,7 @@
 
 https://github.com/user-attachments/assets/124c2957-7669-4ac8-a769-6c9ccf7e65ea
 
-[AnyDive 소개 영상](docs/media/AnyDive-Full.mp4) · [키보드를 조작하는 로봇](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS 미리 보기 5 릴리스](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.5) · [Mac 설치 파일 검증](artifacts/anydive-macos-arm64/README.md#en)
+[AnyDive 소개 영상](docs/media/AnyDive-Full.mp4) · [키보드를 조작하는 로봇](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS 미리 보기 6 릴리스](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.6) · [Mac 설치 파일 검증](artifacts/anydive-macos-arm64/README.md#en)
 
 ## 기능 비교
 
@@ -91,7 +91,7 @@ AnyDive는 **컴퓨터 조작 에이전트**(Computer-Use Agent, CUA)와 **로�
 
 ## Mac용 AnyDive
 
-1. [Apple Silicon용 macOS 미리 보기 5](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg)와 [해당 SHA-256 파일](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg.sha256)을 다운로드합니다. [설치 파일을 검증](artifacts/anydive-macos-arm64/README.md#en)하고 디스크 이미지를 연 뒤 **AnyDive**를 **응용 프로그램** 폴더로 드래그합니다. 이 개발 빌드에는 애드혹 서명이 적용되어 있으며 Apple 공증을 받지 않았습니다. 업데이트 후 macOS가 권한을 다시 요청할 수 있습니다.
+1. [Apple Silicon용 macOS 미리 보기 6](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg)와 [해당 SHA-256 파일](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg.sha256)을 다운로드합니다. [설치 파일을 검증](artifacts/anydive-macos-arm64/README.md#en)하고 디스크 이미지를 연 뒤 **AnyDive**를 **응용 프로그램** 폴더로 드래그합니다. 이 개발 빌드에는 애드혹 서명이 적용되어 있으며 Apple 공증을 받지 않았습니다. 업데이트 후 macOS가 권한을 다시 요청할 수 있습니다.
 2. **Settings → Connection**을 열고 **Pilot · Vision & voice**를 선택해 비전 및 음성 서비스 제공업체를 따로 설정합니다. 비전 모델은 이미지 입력과 도구 호출을 지원해야 합니다. 음성을 끄고 명령을 직접 입력해도 됩니다. OpenAI API를 사용하려면 **OpenAI-compatible API**를 선택하고 기본 URL에 `https://api.openai.com/v1`을 입력한 뒤 API 키와 사용 가능한 비전 모델 ID를 입력합니다. **Save changes**를 누릅니다. 화면 언어를 중국어 간체로 바꾸려면 **Preferences → Interface language**로 이동합니다.
 3. **Permissions**에서 화면을 읽을 수 있도록 **Screen capture**를, 키보드와 마우스를 사용할 수 있도록 **Accessibility**를 허용합니다. **Recheck**를 누릅니다. 마이크 권한은 음성 명령을 사용할 때만 필요합니다.
 4. 플로팅 바에서 **Vision**을 켭니다. **Preview**에서 계획을 확인하고 **Control**로 전환해 실행합니다. “계산기를 열고 37에 16을 곱해 줘”라고 지시합니다. 결과는 **592**입니다.
@@ -267,7 +267,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.simpleicons.org/apple/808890" width="36" height="36" alt=""><br>
       <strong>macOS</strong><br>
       <sub>✓ 사용 가능</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg">Apple Silicon용 설치 파일</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg">Apple Silicon용 설치 파일</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="36" height="36" alt=""><br>

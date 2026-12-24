@@ -30,20 +30,76 @@ function disk(t) {
     },
   };
 }
-test("thirty bounded exchanges survive long Chinese messages; old references can be recovered", () => {
+const ids = (first, count = 30) =>
+  Array.from({ length: count }, (_, i) => first + i);
+
+test("the last 30 turns are in chronological order even without shared words or smart memory", () => {
+  for (const summarize of [true, false]) {
+    const c = new Conversation({ settings: { summarize } });
+    add(c, "打开微信，找到小林", "已打开聊天窗口");
+    for (let i = 2; i <= 30; i++) add(c, "日程 " + i, "空闲 " + i);
+    for (const query of ["告诉他我晚到十分钟", "", "日程", "微信"]) {
+      const turns = c.context(query).previousTurns;
+      assert.deepEqual(
+        turns.map((t) => t.id),
+        ids(1),
+      );
+      assert.equal(turns[0].request, "打开微信，找到小林");
+      assert.equal(turns[29].answer, "空闲 30");
+    }
+    assert.equal(c.info().queued, 0);
+    add(c, "下一步");
+    assert.deepEqual(
+      c.context().previousTurns.map((t) => t.id),
+      ids(2),
+    );
+    assert.deepEqual(
+      c.context().earlierExcerpts.map((t) => t.id),
+      [1],
+    );
+    c.clear();
+  }
+});
+test("long Chinese messages fit a reduced budget without changing the stored transcript", () => {
   const c = new Conversation();
   add(c, "查一下创智学院", "招生活动");
   for (let i = 0; i < 29; i++)
     add(c, "问题" + i + "中文".repeat(1300), "长文本".repeat(800));
   assert.equal(c.info().count, 30);
-  assert.equal(c.context("打开微信").previousTurns.length, 4);
+  const original = structuredClone(c.turns);
+  assert.deepEqual(
+    c.context("打开微信").previousTurns.map((t) => t.id),
+    ids(1),
+  );
   const ctx = c.context("之前说的创智学院怎么样");
   assert.equal(ctx.previousTurns[0].answer, "招生活动");
   assert(size(ctx) <= 16000);
+  assert.deepEqual(c.turns, original);
+  assert.deepEqual(c.context("", undefined, 300000).previousTurns, original);
   add(c, "第31次");
   assert.equal(c.info().count, 30);
   assert.equal(c.info().queued, 1);
   assert.equal(c.context().earlierExcerpts[0].answer, "招生活动");
+  c.clear();
+});
+test("old excerpts and notes cannot crowd out recent turns in a small context", () => {
+  const c = new Conversation();
+  const long = "长文本".repeat(120);
+  for (const i of ids(1, 45))
+    add(c, "第" + i + long, long, { observations: [long, long] });
+  c.notes = ids(1, 10).map((id) => ({
+    id,
+    status: "answered",
+    text: long.slice(0, 130),
+  }));
+  const result = c.context("", undefined, 8000);
+  assert(size(result) <= 8000);
+  assert.deepEqual(
+    result.previousTurns.map((t) => t.id),
+    ids(16),
+  );
+  assert.equal(c.context().earlierExcerpts.length, 5);
+  assert.equal(c.context().earlierNotes.length, 10);
   c.clear();
 });
 test("idle retention checks elapsed time on wake, never expires active input", () => {
@@ -530,6 +586,90 @@ test("reference extraction survives summary scheduling after turn 30 and respect
   assert.equal(c.context().workingContext.references[0].quote, "日历");
   add(c, "改用邮件");
   assert.equal(c.context().workingContext.references, undefined);
+  c.clear();
+});
+test("only overflow goes to the selected model in asynchronous batches, even after a burst of speech", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = new Conversation();
+  const jobs = [];
+  const wire = {
+    summarize: async (model, _, json) => {
+      const data = JSON.parse(json);
+      if (!data.earlier) return { text: "[]" };
+      jobs.push({ model, ...data });
+      return {
+        text: JSON.stringify([{ id: data.turns.at(-1).id, text: "早期偏好" }]),
+      };
+    },
+  };
+  for (const n of ids(1)) add(c, "record " + n);
+  const advance = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((r) => setImmediate(r));
+  };
+  c.schedule(wire, "selected", { voice: true });
+  await advance(600);
+  await advance(30000);
+  assert.equal(jobs.length, 0);
+  for (const n of ids(31, 15)) {
+    add(c, "record " + n);
+    c.schedule(wire, "selected", { voice: true });
+  }
+  assert.equal(c.info().queued, 15);
+  assert.deepEqual(
+    c.context().previousTurns.map((t) => t.id),
+    ids(16),
+  );
+  await advance(600);
+  await advance(2499);
+  assert.equal(jobs.length, 0);
+  await advance(1);
+  assert.equal(jobs[0].model, "selected");
+  assert.deepEqual(
+    jobs[0].turns.map((t) => t.id),
+    ids(1, 12),
+  );
+  assert.equal(c.info().queued, 3);
+  await advance(30000);
+  assert.equal(jobs.length, 2);
+  assert.deepEqual(
+    jobs[1].turns.map((t) => t.id),
+    ids(13, 3),
+  );
+  assert.equal(jobs[1].earlier[0].id, 12);
+  assert.equal(c.info().queued, 0);
+  const result = c.context();
+  assert.equal(result.earlierNotes[0].id, 15);
+  assert.equal(result.earlierExcerpts, undefined);
+  assert.deepEqual(
+    result.previousTurns.map((t) => t.id),
+    ids(16),
+  );
+  c.clear();
+});
+test("a reference timeout still allows a queued overflow summary, with no retry loop on failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = new Conversation();
+  for (const n of ids(1, 31)) add(c, "record " + n);
+  let calls = 0;
+  c.schedule(
+    {
+      summarize: async (_, rules, json) => {
+        calls++;
+        if (JSON.parse(json).earlier) throw Error("offline");
+        return new Promise(() => {});
+      },
+    },
+    "selected",
+  );
+  t.mock.timers.tick(0);
+  t.mock.timers.tick(12000);
+  t.mock.timers.tick(2500);
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(60000);
+  assert.equal(calls, 2);
+  assert.equal(c.info().queued, 1);
+  assert.equal(c.context().earlierExcerpts[0].id, 1);
   c.clear();
 });
 test("memory updates share one slot, preserve excerpts, and yield a running summary to speech", async (t) => {

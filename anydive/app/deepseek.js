@@ -80,7 +80,7 @@ class DeepSeekTransport extends require("./windows/chat").ChatTransport {
       request.tools[0].function = fn;
     }
     if (base?.memoryOnly) {
-      // No desktop policy or tool deltas for an idle, text-only summary.
+      // No desktop policy or tool deltas for a memory request.
       request.stream = false;
       delete request.stream_options;
     } else this.inkling?.configure(request, base?.inklingFallback);

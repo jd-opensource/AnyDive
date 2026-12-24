@@ -475,6 +475,10 @@ const simplifiedChinese = {
   "Task cancelled": "任务已取消",
   "No task is paused.": "当前没有暂停的任务",
   "Task token budget reached.": "已达到本次任务的 Token 预算。",
+  "Could not verify the result. No further input was sent.":
+    "暂时无法核实结果，已停止后续操作。",
+  "No actions taken.": "未执行操作。",
+  "Could not answer. No actions taken.": "暂时无法回答，未执行操作。",
   "Task still paused. No actions taken.": "任务仍暂停，未执行操作。",
   "Could not answer. Task still paused.": "暂时无法回答，任务仍暂停。",
   " · Deletion requires confirmation": " · 删除需确认",
@@ -589,6 +593,8 @@ const simplifiedChinese = {
   "Text only": "仅文本",
   "Thinking…": "思考中…",
   "Send your instructions to continue": "正在等你发送，按回车继续",
+  "Paused · Scrolling did not change the view":
+    "已暂停 · 多次滚动后画面没有变化",
   "Paused · Repeated clicks without visible progress":
     "已暂停 · 重复点击后画面未见进展",
   "DeepSeek receives typed requests. Vision also sends main display images during tasks, including previews. No audio. The API key is encrypted on this computer and sent only to the saved DeepSeek API URL.":

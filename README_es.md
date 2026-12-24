@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Descargar%20para%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Descargar AnyDive para macOS"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Descargar%20para%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Descargar AnyDive para macOS"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20preliminar-2458B5?style=for-the-badge&amp;logoColor=white" alt="Descargar la versión preliminar para Windows x64"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/APK%20de%20Android%20preliminar-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Descargar el APK de la versión preliminar para Android"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Demos%20de%20rob%C3%B3tica-3454F5?style=for-the-badge" alt="Probar las demos de robótica"></a>
@@ -37,7 +37,7 @@
 
 https://github.com/user-attachments/assets/124c2957-7669-4ac8-a769-6c9ccf7e65ea
 
-[Demostración de AnyDive](docs/media/AnyDive-Full.mp4) · [Un robot al teclado](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [Notas de macOS Preview 5](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.5) · [Verificar el instalador para Mac](artifacts/anydive-macos-arm64/README.md#en)
+[Demostración de AnyDive](docs/media/AnyDive-Full.mp4) · [Un robot al teclado](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [Notas de macOS Preview 6](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.6) · [Verificar el instalador para Mac](artifacts/anydive-macos-arm64/README.md#en)
 
 ## Comparación de funciones
 
@@ -91,7 +91,7 @@ Consulta la [guía de Windows](anydive/docs/windows.md) para configurar el micr�
 
 ## AnyDive para Mac
 
-1. Descarga [macOS Preview 5 para Mac con chip de Apple](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg) y el [archivo SHA-256 correspondiente](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg.sha256). [Verifica el instalador](artifacts/anydive-macos-arm64/README.md#en), abre la imagen de disco y arrastra **AnyDive** a **Aplicaciones**. Esta versión de desarrollo lleva una firma ad hoc y no cuenta con la certificación notarial de Apple. Es posible que macOS vuelva a solicitar permisos después de una actualización.
+1. Descarga [macOS Preview 6 para Mac con chip de Apple](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg) y el [archivo SHA-256 correspondiente](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg.sha256). [Verifica el instalador](artifacts/anydive-macos-arm64/README.md#en), abre la imagen de disco y arrastra **AnyDive** a **Aplicaciones**. Esta versión de desarrollo lleva una firma ad hoc y no cuenta con la certificación notarial de Apple. Es posible que macOS vuelva a solicitar permisos después de una actualización.
 2. Abre **Settings → Connection**. Elige **Pilot · Vision & voice** para configurar por separado los proveedores de visión y de voz. El modelo de visión debe admitir imágenes de entrada y llamadas a herramientas. También puedes dejar la voz desactivada y escribir las órdenes. Para usar la API de OpenAI, selecciona **OpenAI-compatible API**, configura `https://api.openai.com/v1` como URL base e introduce tu clave de API y el ID de un modelo de visión al que tengas acceso. Pulsa **Save changes**. Para cambiar la interfaz a chino simplificado, ve a **Preferences → Interface language**.
 3. En **Permissions**, permite **Screen capture** para que AnyDive vea la pantalla y **Accessibility** para que pueda usar el teclado y el ratón. Pulsa **Recheck**. Solo necesitas conceder acceso al micrófono si vas a dar órdenes por voz.
 4. Activa **Vision** en la barra flotante. **Preview** muestra el plan. Pasa a **Control** para ejecutarlo. Prueba con «Abre la calculadora y multiplica 37 por 16». Deberías ver **592**.
@@ -267,7 +267,7 @@ Desde la raíz del repositorio, usa el entorno `.venv` que creaste antes. El pri
       <img src="https://cdn.simpleicons.org/apple/808890" width="36" height="36" alt=""><br>
       <strong>macOS</strong><br>
       <sub>✓ Disponible</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg">Instalador para Mac con chip de Apple</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg">Instalador para Mac con chip de Apple</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="36" height="36" alt=""><br>

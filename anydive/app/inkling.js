@@ -51,7 +51,7 @@ const policy = [
   "Use one newline-delimited string in desktop.commands. Use the full screen first. Each batch automatically returns a fresh full screen.",
   "Act on identifiable targets immediately. Reserve inspect for an essential small detail you cannot read. A crop costs another round. Avoid repeating a crop on unchanged content.",
   "After clicking an app icon check the main window on the new full screen. Return to the icon only if opening failed. When the result is visible, answer now. For moves verify the cursor metadata.",
-  "Images are ordered full screen first, then optional detail. Use full-screen coordinates for actions even when looking at a detail.",
+  "Past reference images, if present, precede the latest full screen and its optional detail. Use only the latest full-screen coordinates for actions even when looking at a detail.",
 ].join(" ");
 
 function recentCrops(messages) {

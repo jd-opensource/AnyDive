@@ -79,8 +79,8 @@ async function showControlHistory(operation) {
       restore.disabled = !data.enabled || !data.durable;
       $("memoryInfo").textContent = join([
         word(
-          "空闲 90 秒后断开连接。开启后，每轮结束可单独请求当前模型整理脱敏文本，提取指代、约束和历史摘要，可能产生额外用量。",
-          "Idle connections close after 90 seconds. When enabled, separate requests to this model process redacted text after turns for references and summaries. Extra usage may apply.",
+          "空闲 90 秒后断开连接。看屏任务可携带最近 10 张历史截图，客户端上下文目标为 256K，实际受模型限制。开启智能记忆后，当前模型还会在任务中单独读取截图，回答后整理脱敏文本。截图可能包含隐私，多图和后台请求会增加用量。",
+          "Idle connections close after 90 seconds. Vision tasks can include up to 10 past screens within a 256K client target, subject to model limits. Working memory sends separate screenshots to this model during tasks and redacted text after replies. Screens may contain private information. Images and extra requests increase usage.",
         ),
         word(
           "恢复仅使用本机加密快照，不自动操作。",
@@ -207,7 +207,10 @@ async function showControlHistory(operation) {
     for (const row of data.rows) {
       const box = add(rows, "details"),
         title = add(box, "summary");
-      const tokens = row.events.reduce((n, e) => n + e.tokens, 0);
+      const tokens = row.events.reduce(
+        (n, e) => n + e.tokens,
+        row.memory?.visual?.tokens ?? 0,
+      );
       const inklingTurns = row.events.filter((e) => e.inklingMode || e.timing);
       const cacheCounts = inklingTurns.filter(
         (e) => e.cachedTokens != null && e.inputTokens != null,
@@ -246,7 +249,10 @@ async function showControlHistory(operation) {
             word("部分用量未知", "Partial usage"),
           count ? count + word(" 步", count === 1 ? " step" : " steps") : "",
           tokens
-            ? (row.events.some((e) => e.estimated) ? "≈" : "") +
+            ? (row.memory?.visual?.estimated ||
+              row.events.some((e) => e.estimated)
+                ? "≈"
+                : "") +
               tokens +
               " tokens"
             : "",
@@ -300,7 +306,7 @@ async function showControlHistory(operation) {
           );
       }
       if (row.memory) {
-        const { context, references, summary } = row.memory;
+        const { context, references, summary, visual } = row.memory;
         if (context)
           add(
             body,
@@ -311,6 +317,7 @@ async function showControlHistory(operation) {
             ]),
           );
         for (const [label, job] of [
+          [word("后台视觉记忆", "Visual memory"), visual],
           [word("后台指代整理", "Reference update"), references],
           [word("旧对话摘要", "Earlier summary"), summary],
         ]) {
@@ -410,6 +417,10 @@ async function showControlHistory(operation) {
             ],
             [
               t.afterFrame && word("对比帧 #", "Compared to #") + t.afterFrame,
+              t.pastImages > 0 &&
+                word("历史截图 ", "Past screens ") + t.pastImages,
+              t.visualFacts > 0 &&
+                word("视觉记忆条数 ", "Visual facts ") + t.visualFacts,
               t.changeScore != null &&
                 word("灰度差 ", "Difference ") + t.changeScore,
               t.screenChanged != null &&
@@ -419,6 +430,9 @@ async function showControlHistory(operation) {
               t.repeatedCycles &&
                 word("重复操作序列 ×", "Repeated sequences ×") +
                   t.repeatedCycles,
+              t.stalledScrolls &&
+                word("滚动后画面未变化 ×", "Scroll without visible change ×") +
+                  t.stalledScrolls,
               t.similarClicks &&
                 word("相近点击 ×", "Nearby clicks ×") + t.similarClicks,
               t.overlappingCrops &&

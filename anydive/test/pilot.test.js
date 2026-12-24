@@ -1787,11 +1787,11 @@ test("partial text receipt on barge-in, local status, resume and cancel preserve
   assert.equal(trace.at(-1).completed, 0);
   assert.deepEqual(ctx.events, []);
   await pilot.ask("暂停。");
-  await pilot.ask("进度如何？");
+  await pilot.ask("status");
   assert.match(messages.at(-1), /Paused/);
   assert.equal(pilot.goal, "original");
   await pilot.ask("继续");
-  assert.equal(pilot.goal, "original");
+  assert.equal(pilot.goal, "");
   assert.equal(messages.at(-1), "ok");
   await pilot.ask("取消");
   assert.equal(pilot.goal, "");
@@ -1927,7 +1927,7 @@ test("Windows keeps the desktop tool available for every phrasing and a follow-u
   assert.equal(calls, inputs.length);
   assert.deepEqual(f.ctx.events, []);
 });
-test("macOS read-only questions during interruption cannot run tool output or replace the goal", async () => {
+test("macOS explicit no-action instructions during interruption cannot run tool output or replace the goal", async () => {
   const { pilot, ctx, messages } = setup([]);
   pilot.env.platform = "darwin";
   pilot.pending = true;
@@ -1945,7 +1945,7 @@ test("macOS read-only questions during interruption cannot run tool output or re
     assert.equal(stream, undefined);
     return batch(1, "click");
   };
-  await pilot.ask("你看到了什么？");
+  await pilot.ask("不要操作，只告诉我你看到了什么？");
   assert.deepEqual(ctx.events, []);
   assert.match(messages[0], /still paused/);
   assert.equal(pilot.goal, "task");
@@ -2802,7 +2802,7 @@ test(
   },
 );
 
-test("A macOS spoken title correction keeps the existing answer but has no desktop tools", async () => {
+test("A macOS spoken title correction can be answered directly with desktop tools available", async () => {
   const answer = {
     status: "completed",
     output: [
@@ -2812,7 +2812,13 @@ test("A macOS spoken title correction keeps the existing answer but has no deskt
       },
     ],
   };
-  const f = setup([answer, batch(42, "click 10,20")]);
+  const f = setup([
+    answer,
+    {
+      status: "completed",
+      output: [{ type: "message", content: [{ text: "视觉助手" }] }],
+    },
+  ]);
   f.pilot.env.platform = "darwin";
   f.pilot.c.askUser = assert.fail;
   f.pilot.c.macShortcuts = "Spotlight=alt+space, Raycast=cmd+space";
@@ -2825,8 +2831,9 @@ test("A macOS spoken title correction keeps the existing answer but has no deskt
   await f.pilot.ask("看一下这篇文章");
   await f.pilot.ask("说标题就行");
   assert.match(bases[0].instructions, /Raycast=cmd\+space/);
-  assert.equal(bases[1].tool_choice, "none");
-  assert.equal(bases[1].allowQuestions, undefined);
+  assert.equal(bases[1].tool_choice, undefined);
+  assert.equal(bases[1].allowQuestions, true);
+  assert.equal(f.messages.at(-1), "视觉助手");
   assert.match(JSON.stringify(f.requests[1]), /标题是视觉助手/);
   assert.deepEqual(f.ctx.events, []);
   assert.equal(f.pilot.pending, false);

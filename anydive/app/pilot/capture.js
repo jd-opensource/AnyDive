@@ -22,6 +22,38 @@ function bridge() {
   }
 }
 const jpeg = (buffer) => "data:image/jpeg;base64," + buffer.toString("base64");
+// Reuse the decode already needed for the 96x60 change check. Only the
+// settled full view is eligible for a compact historical image.
+function pilotSampler(nativeImage) {
+  const { grayscale } = require("../freefall/change");
+  const decoded = new WeakMap();
+  return {
+    sample(url) {
+      const image = nativeImage.createFromDataURL(url);
+      const view = grayscale(image);
+      decoded.set(view, image);
+      return view;
+    },
+    compactFrame(view) {
+      const image = decoded.get(view);
+      decoded.delete(view);
+      if (!image) return;
+      const { width, height } = image.getSize();
+      const resize = (source, side) =>
+        Math.max(width, height) <= side
+          ? source
+          : source.resize({
+              ...(width > height ? { width: side } : { height: side }),
+              quality: "good",
+            });
+      const recent = resize(image, 1120);
+      return {
+        recent: jpeg(recent.toJPEG(80)),
+        older: jpeg(resize(recent, 560).toJPEG(55)),
+      };
+    },
+  };
+}
 class Capture {
   constructor({ screen, capturer, api = bridge() }) {
     this.screen = screen;
@@ -50,7 +82,12 @@ class Capture {
     if (this.display) this.api?.stop();
     this.display = null;
   }
-  async image(region, signal, detail, analyze) {
+  async peek(signal) {
+    if (!this.api || !this.display) return;
+    const result = await this.image(null, signal, null, null, true);
+    return result?.url;
+  }
+  async image(region, signal, detail, analyze, streamOnly = false) {
     signal.throwIfAborted();
     const d = this.display,
       started = performance.now();
@@ -93,6 +130,7 @@ class Capture {
         };
       }
     }
+    if (streamOnly) return;
     const image = await this.snapshot(!!w || !!detail?.w, signal);
     return this.encode(image, region, detail, analyze, started, "snapshot");
   }
@@ -205,4 +243,4 @@ class Capture {
     };
   }
 }
-module.exports = { Capture };
+module.exports = { Capture, pilotSampler };

@@ -1741,6 +1741,7 @@ function pilotEnvironment(prepare) {
     options: config.pilot,
     sample,
     ...(mac && {
+      ...require("./pilot/capture").pilotSampler(nativeImage),
       visualSession: true,
       voiceActive: () => voice,
       transcribing: () => !!dictation?.group,

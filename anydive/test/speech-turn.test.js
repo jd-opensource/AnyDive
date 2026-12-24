@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { SpeechTurn } = require("../app/speech-turn");
 const { shortcutHint } = require("../app/mac-shortcuts");
-const { readOnly } = require("../app/interaction");
+const { forbidsControl } = require("../app/interaction");
 function setup() {
   let finish;
   const clock = { now: () => clock.time, time: 0 },
@@ -35,9 +35,9 @@ test("Narration survives its own VAD onset, partial and final, but a correction 
   assert(t.final("说标题就行"));
   await speech;
   assert.deepEqual(events, [true, false]);
-  assert(readOnly("说标题就行"));
-  assert(readOnly("只说标题"));
-  assert(!readOnly("点击标题"));
+  assert(!forbidsControl("说标题就行"));
+  assert(!forbidsControl("只说标题"));
+  assert(!forbidsControl("点击标题"));
 });
 test("Delayed echo cannot run, explicit stop and subsequent independent instructions pass", async () => {
   const { t, clock, finish } = setup();
