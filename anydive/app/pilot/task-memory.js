@@ -37,7 +37,54 @@ function recordUpdate(memory, goal, text, afterFrame) {
   }
   return request(memory);
 }
+// Windows history only, after the model has already answered with no
+// dispatch. This label never controls tool availability or execution.
+function isWindowsAside(text) {
+  if (typeof text !== "string") return false;
+  let value = text
+    .trim()
+    .replace(/[。.!！?？]+$/gu, "")
+    .trim();
+  if (
+    /(?:然后|并且|顺便|再|and then|then)\s*(?:帮我)?(?:打开|点击|搜索|排序|删除|输入|open\b|click\b|delete\b)/iu.test(
+      value,
+    )
+  )
+    return false;
+  if (
+    /^(?:为什么|如何|怎么|怎样|what\b|why\b|how\b|who\b|which\b|where\b|when\b)/iu.test(
+      value,
+    )
+  )
+    return true;
+  for (let i = 0; i < 3; i++)
+    value = value.replace(
+      /^(?:请你?|麻烦你?|帮我|能不能|能否|可以|你能|你可以|please\s+|(?:can|could|would) you\s+)\s*/iu,
+      "",
+    );
+  if (
+    /^(?:(?:只|就|仅)?(?:说|念|读|告诉我)(?:一下|出)?(?:文章|页面|这篇文章的)?(?:标题|题目|名字|答案|结论|重点|摘要)(?:就行|即可|就好|就可以了)?|简短一点|再短点|只要标题|(?:(?:read|say|tell me) )?(?:just |only )?(?:the )?(?:title|headline|answer|summary)(?: only)?)$/iu.test(
+      value,
+    )
+  )
+    return true;
+  if (
+    /^(?:打开|进入|点击|双击|搜索|查找|筛选|排序|按.{0,20}排序|关闭|保存|发送|删除|输入|滚动|切换|继续|返回|刷新|open\b|go to\b|click\b|search\b|find\b|sort\b|filter\b|close\b|save\b|send\b|delete\b|type\b|scroll\b|switch\b|continue\b|resume\b)/iu.test(
+      value,
+    )
+  )
+    return false;
+  return (
+    /^(?:解释|介绍|说明|总结|分析|概括|评价|比较|告诉我|说说|explain\b|summari[sz]e\b|describe\b|tell me\b|compare\b)/iu.test(
+      value,
+    ) ||
+    /(?:是什么|什么意思|做什么|研究什么|有哪些|有什么|哪一|哪年|多少|多久|区别|原因|为什么|如何|怎么样|谁|了吗|了么|有没有|是否|吗$|么$|呢$)/u.test(
+      value,
+    )
+  );
+}
 function answeredAside(memory) {
+  if (!isWindowsAside(memory.updates.at(-1).text)) return request(memory);
   // Keep even an answered side question available as evidence. It could
   // also include a correction to the paused task.
   memory.updates.at(-1).answered = true;

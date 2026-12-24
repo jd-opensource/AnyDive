@@ -1,5 +1,7 @@
 function thumbnail(nativeImage, frame) {
-  const image = nativeImage.createFromDataURL(frame);
+  return grayscale(nativeImage.createFromDataURL(frame));
+}
+function grayscale(image) {
   if (image.isEmpty()) throw Error("Cannot check the current screen.");
   const pixels = image
     .resize({ width: 96, height: 60, quality: "good" })
@@ -37,4 +39,4 @@ class ChangeGate {
     return { keep, changed, score };
   }
 }
-module.exports = { ChangeGate, thumbnail, diffScore };
+module.exports = { ChangeGate, thumbnail, grayscale, diffScore };

@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download%20for%20macOS-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="Download AnyDive for macOS"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20Preview-2458B5?style=for-the-badge&amp;logoColor=white" alt="Download Windows x64 preview"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20Preview-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download AnyDive Android preview APK"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/Robot%20demos-3454F5?style=for-the-badge" alt="Explore the robot demos"></a>
@@ -37,7 +37,7 @@
 
 https://github.com/user-attachments/assets/124c2957-7669-4ac8-a769-6c9ccf7e65ea
 
-[AnyDive project demo](docs/media/AnyDive-Full.mp4) · [Robot at the keyboard](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS Preview 5 release](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.5) · [Verify the Mac installer](artifacts/anydive-macos-arm64/README.md#en)
+[AnyDive project demo](docs/media/AnyDive-Full.mp4) · [Robot at the keyboard](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS Preview 6 release](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.6) · [Verify the Mac installer](artifacts/anydive-macos-arm64/README.md#en)
 
 ## Feature comparison
 
@@ -91,7 +91,7 @@ See the [Windows guide](anydive/docs/windows.md) for microphone setup, capture s
 
 ## AnyDive for Mac
 
-1. Download [macOS Preview 5 for Apple silicon](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg) and the [matching SHA-256 file](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg.sha256). [Verify the installer](artifacts/anydive-macos-arm64/README.md#en), then open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
+1. Download [macOS Preview 6 for Apple silicon](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg) and the [matching SHA-256 file](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg.sha256). [Verify the installer](artifacts/anydive-macos-arm64/README.md#en), then open the disk image and drag **AnyDive** into **Applications**. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask for permissions again after an update.
 2. Open **Settings → Connection**. Choose **Pilot · Vision & voice** to configure vision and speech providers separately. Vision requires image input and tool calls. You can leave voice off and type commands. To use the OpenAI API, select **OpenAI-compatible API**, set the base URL to `https://api.openai.com/v1`, and enter your API key and the ID of a vision model you can access. Click **Save changes**. To switch to Simplified Chinese, go to **Preferences → Interface language**.
 3. Under **Permissions**, allow **Screen capture** so AnyDive can see the screen and **Accessibility** so it can use the keyboard and mouse. Click **Recheck**. Only voice commands need microphone access.
 4. Turn on **Vision** in the floating bar. **Preview** shows the plan. Switch to **Control** to run it. Try “Open Calculator and multiply 37 by 16.” You should see **592**.
@@ -267,7 +267,7 @@ Use the `.venv` created above from the repository root. The first command tests 
       <img src="https://cdn.simpleicons.org/apple/808890" width="36" height="36" alt=""><br>
       <strong>macOS</strong><br>
       <sub>✓ Available</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg">Apple silicon installer</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg">Apple silicon installer</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="36" height="36" alt=""><br>

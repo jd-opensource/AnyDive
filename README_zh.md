@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20macOS%20%E7%89%88-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="下载 AnyDive macOS 版"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20macOS%20%E7%89%88-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="下载 AnyDive macOS 版"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E9%A2%84%E8%A7%88%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="下载 Windows x64 预览版"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD%20Android%20%E9%A2%84%E8%A7%88%E7%89%88-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="下载 AnyDive Android 预览版 APK"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%E6%9C%BA%E5%99%A8%E4%BA%BA%E6%BC%94%E7%A4%BA-3454F5?style=for-the-badge" alt="体验机器人演示"></a>
@@ -37,7 +37,7 @@
 
 https://github.com/user-attachments/assets/124c2957-7669-4ac8-a769-6c9ccf7e65ea
 
-[AnyDive 整体演示视频](docs/media/AnyDive-Full.mp4) · [机械臂操作电脑](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS Preview 5 发布页](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.5) · [Mac 安装包校验](artifacts/anydive-macos-arm64/README.md#zh)
+[AnyDive 整体演示视频](docs/media/AnyDive-Full.mp4) · [机械臂操作电脑](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS Preview 6 发布页](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.6) · [Mac 安装包校验](artifacts/anydive-macos-arm64/README.md#zh)
 
 ## 功能对比
 
@@ -91,7 +91,7 @@ AnyDive 把 **CUA（Computer-Use Agent，电脑操作智能体）** 和 **RUA（
 
 ## AnyDive macOS
 
-1. 下载 [macOS Preview 5 安装包（Apple 芯片）](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg)和[配套的 SHA-256 校验文件](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg.sha256)。按[校验说明](artifacts/anydive-macos-arm64/README.md#zh)验证通过后，打开磁盘映像，把 **AnyDive** 拖进「应用程序」。这份开发包采用临时签名，尚未经过 Apple 公证，更新后系统可能要求重新授权。
+1. 下载 [macOS Preview 6 安装包（Apple 芯片）](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg)和[配套的 SHA-256 校验文件](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg.sha256)。按[校验说明](artifacts/anydive-macos-arm64/README.md#zh)验证通过后，打开磁盘映像，把 **AnyDive** 拖进「应用程序」。这份开发包采用临时签名，尚未经过 Apple 公证，更新后系统可能要求重新授权。
 2. 进入 **Settings → Connection**。选择 **Pilot · Vision & voice**，分别配置视觉模型和语音服务。看屏需要模型支持图片和工具调用。也可以关闭语音，只用文字输入。使用 OpenAI 官方 API 时，选择 **OpenAI-compatible API**，基础地址填 `https://api.openai.com/v1`，输入自己的 API 密钥和可用的视觉模型 ID，点击 **Save changes**。在 **Preferences → Interface language** 可切换简体中文。
 3. 进入 **Permissions**，按需允许屏幕录制和辅助功能，再点 **Recheck**。前者用于看屏，后者用于键鼠操作。只有使用语音时才需要麦克风。
 4. 在悬浮栏开启 **Vision**。**Preview** 只显示计划，切到 **Control** 才会执行。试着输入「打开计算器，计算 37 × 16」，检查结果是否为 **592**。
@@ -267,7 +267,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.simpleicons.org/apple/808890" width="36" height="36" alt=""><br>
       <strong>macOS</strong><br>
       <sub>✓ 已发布</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg">Apple 芯片版安装包</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg">Apple 芯片版安装包</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="36" height="36" alt=""><br>

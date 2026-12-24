@@ -73,9 +73,17 @@ function quartz() {
     point,
     "int",
   ]);
+  // wheel1 is a fixed argument on arm64. A variadic declaration before
+  // wheel1 puts the intended vertical delta into the horizontal slot.
   const wheel = lib.func(
-    "void *CGEventCreateScrollWheelEvent(void *, int, uint32_t, ...)",
+    "void *CGEventCreateScrollWheelEvent2(void *, int, uint32_t, int32_t, int32_t, int32_t)",
   );
+  function pilotScroll(dy, dx = 0) {
+    // Pilot and Quartz both use positive Y for up. DX is positive right.
+    const event = wheel(null, 0, 2, dy, -dx, 0);
+    if (!event) throw Error("Could not create a scroll event.");
+    emit(event);
+  }
   const keyboard = lib.func(
     "void *CGEventCreateKeyboardEvent(void *, uint16_t, bool)",
   );
@@ -133,7 +141,9 @@ function quartz() {
           emit(e, undefined, sessionTap);
         }
     },
-    scroll: (dy, dx = 0) => emit(wheel(null, 0, 2, "int", -dy, "int", -dx)),
+    pilotScroll,
+    // Local shortcuts and the non-Pilot action API use positive Y for down.
+    scroll: (dy, dx) => pilotScroll(-dy, dx),
     escapeTarget: foregroundProcess(),
     key(code, down, mask, pid) {
       const e = keyboard(null, code, down);

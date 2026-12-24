@@ -206,7 +206,8 @@ class ChatTransport {
     this.request = request;
   }
   async summarize(model, instructions, input, signal) {
-    // Use the same endpoint and provider validation, with no screen, tools or stream executor.
+    // Same endpoint and validation for text or visual evidence. Never
+    // attach a desktop tool or a stream executor to a memory request.
     return this.send(
       { model, instructions, memoryOnly: true, tool_choice: "none" },
       [],

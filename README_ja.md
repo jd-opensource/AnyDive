@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="AnyDive の macOS 版をダウンロード"></a>
+  <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg"><img src="https://img.shields.io/badge/macOS%20%E7%89%88%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-151C2C?style=for-the-badge&amp;logo=apple&amp;logoColor=white" alt="AnyDive の macOS 版をダウンロード"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/windows-v0.1.0-preview.7/AnyDive-0.1.0-preview.7-win-x64-Setup.exe"><img src="https://img.shields.io/badge/Windows%20x64%20%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E7%89%88-2458B5?style=for-the-badge&amp;logoColor=white" alt="Windows x64 プレビュー版をダウンロード"></a>
   <a href="https://github.com/jd-opensource/AnyDive/releases/download/android-v0.1.16-preview.1/AnyDive-0.1.16-android.apk"><img src="https://img.shields.io/badge/Android%20APK%20%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E7%89%88-14764A?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Android プレビュー版の APK をダウンロード"></a>
   <a href="#rua-setup"><img src="https://img.shields.io/badge/%E3%83%AD%E3%83%9C%E3%83%83%E3%83%88%E3%81%AE%E3%83%87%E3%83%A2-3454F5?style=for-the-badge" alt="ロボットのデモを試す"></a>
@@ -37,7 +37,7 @@
 
 https://github.com/user-attachments/assets/124c2957-7669-4ac8-a769-6c9ccf7e65ea
 
-[AnyDive のデモ動画](docs/media/AnyDive-Full.mp4) · [キーボードを操作するロボット](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS プレビュー 5 のリリース情報](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.5) · [Mac 用インストーラーの検証](artifacts/anydive-macos-arm64/README.md#en)
+[AnyDive のデモ動画](docs/media/AnyDive-Full.mp4) · [キーボードを操作するロボット](https://drive.google.com/file/d/1ss8_llo8nzX8eKXD6pDH1stv-4O5nuXp/view) · [macOS プレビュー 6 のリリース情報](https://github.com/jd-opensource/AnyDive/releases/tag/macos-v0.1.0-preview.6) · [Mac 用インストーラーの検証](artifacts/anydive-macos-arm64/README.md#en)
 
 ## 機能比較
 
@@ -91,7 +91,7 @@ AnyDive は、コンピューターを操作する **Computer-Use Agent（CUA）
 
 ## Mac 版 AnyDive
 
-1. [Apple シリコン向け macOS プレビュー 5](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg)と[対応する SHA-256 ファイル](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg.sha256)をダウンロードします。[インストーラーを検証](artifacts/anydive-macos-arm64/README.md#en)してからディスクイメージを開き、**AnyDive** を「アプリケーション」にドラッグします。この開発版にはアドホック署名が付いていますが、Apple の公証は受けていません。更新後に macOS が権限の再付与を求めることがあります。
+1. [Apple シリコン向け macOS プレビュー 6](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg)と[対応する SHA-256 ファイル](https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg.sha256)をダウンロードします。[インストーラーを検証](artifacts/anydive-macos-arm64/README.md#en)してからディスクイメージを開き、**AnyDive** を「アプリケーション」にドラッグします。この開発版にはアドホック署名が付いていますが、Apple の公証は受けていません。更新後に macOS が権限の再付与を求めることがあります。
 2. **Settings → Connection** を開き、**Pilot · Vision & voice** で画像と音声のプロバイダーを個別に設定します。視覚モデルには画像入力とツール呼び出しのサポートが必要です。音声をオフにしたままテキストで指示することもできます。OpenAI API を使う場合は **OpenAI-compatible API** を選択し、ベース URL に `https://api.openai.com/v1`、続いて API キーと利用可能な視覚モデルの ID を入力し、**Save changes** をクリックします。画面表示を簡体字中国語に切り替えるには **Preferences → Interface language** を開きます。
 3. **Permissions** で、画面の読み取りに必要な **Screen capture** と、キーボードやマウスの操作に必要な **Accessibility** を許可し、**Recheck** をクリックします。マイクの権限が必要なのは音声で指示する場合だけです。
 4. フローティングバーで **Vision** をオンにします。**Preview** では実行計画を確認でき、**Control** に切り替えると実行できます。「電卓を開いて 37 に 16 を掛けて」と指示し、**592** と表示されることを確認します。
@@ -267,7 +267,7 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
       <img src="https://cdn.simpleicons.org/apple/808890" width="36" height="36" alt=""><br>
       <strong>macOS</strong><br>
       <sub>✓ 提供中</sub><br>
-      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.5/AnyDive-mac-arm64.dmg">Apple シリコン用インストーラー</a>
+      <a href="https://github.com/jd-opensource/AnyDive/releases/download/macos-v0.1.0-preview.6/AnyDive-mac-arm64.dmg">Apple シリコン用インストーラー</a>
     </td>
     <td align="center" width="25%">
       <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="36" height="36" alt=""><br>

@@ -233,11 +233,13 @@ async function execute(steps, ctx, signal, receipt) {
             release();
             break;
           case "scroll":
+            if (s.x !== undefined) await move(s, false);
             if (!inside(last, bounds))
               throw Error("Move to the selected display first.");
             if (ctx.beforePointer?.(last)) await wait(35);
             await check(true);
-            driver.scroll(s.dy, s.dx);
+            if (driver.pilotScroll) driver.pilotScroll(s.dy, s.dx);
+            else driver.scroll(s.dy, s.dx);
             dispatched();
             break;
           case "press":

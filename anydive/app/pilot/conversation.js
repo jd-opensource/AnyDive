@@ -7,6 +7,7 @@ const { size, excerpt } = require("./memory");
 
 const refs = require("./references");
 const limit = 30;
+const summaryBatch = 12;
 const statuses = new Set([
   "answered",
   "paused",
@@ -34,52 +35,50 @@ function options(config = {}) {
     restore: config.restore === true,
   };
 }
-function topics(s) {
-  const parts = s.toLowerCase().match(/[a-z0-9]{2,}|[\p{Script=Han}]+/gu) || [];
-  const tokens = new Set();
-  for (const word of parts) {
-    if (/^[a-z0-9]/.test(word)) tokens.add(word);
-    else
-      for (let i = 0; i < word.length - 1; i++)
-        tokens.add(word.slice(i, i + 2));
-  }
-  return tokens;
+function shorten(turn, cap) {
+  const { observations, ...row } = turn;
+  row.request = excerpt(turn.request, cap);
+  row.answer = excerpt(turn.answer, cap);
+  if (cap >= 16 && observations?.length)
+    row.observations = [excerpt(observations.at(-1), cap)];
+  return row;
 }
-function select(turns, query) {
-  const terms = topics(query.slice(0, 1000));
-  const recent = turns.slice(-4);
-  const relevant = turns
-    .slice(0, -4)
-    .map((t) => {
-      const seen = topics(
-        t.request + " " + t.answer + " " + (t.observations ?? []).join(" "),
-      );
-      const score = [...terms].filter((term) => seen.has(term)).length;
-      return { t, score };
-    })
-    .filter((x) => x.score)
-    .sort((a, b) => b.score - a.score || b.t.id - a.t.id);
-  // Reserve the most recent exchanges before spending any room on retrieval.
-  const out = [];
-  let available = 12500;
-  for (const t of [
-    ...recent.reverse(),
-    ...relevant.slice(0, 4).map((r) => r.t),
-  ]) {
-    let row = t;
-    if (size(row) > Math.min(2900, available))
-      row = {
-        ...t,
-        request: excerpt(t.request, 450),
-        answer: excerpt(t.answer, 450),
-        observations: t.observations?.slice(-1),
-      };
-    if (size(row) <= available) {
-      out.push(row);
-      available -= size(row);
+// Only shorten the outgoing text when the request no longer fits, e.g.
+// when retrying with a smaller budget. Never change the stored transcript.
+function fitTranscript(result, budget) {
+  if (size(result) <= budget) return result;
+  const turns = result.previousTurns;
+  result.previousTurns = [];
+  let room = budget - size(result);
+  // Make space for every recent exchange before older excerpts and notes.
+  const minLength = 8;
+  const reserve = turns.reduce(
+    (sum, t) => sum + size(shorten(t, minLength)),
+    0,
+  );
+  for (const key of ["earlierExcerpts", "earlierNotes"]) {
+    while (room < reserve && result[key]?.length) {
+      result[key] = result[key].slice(1);
+      room = budget - size(result);
     }
   }
-  return out.sort((a, b) => a.id - b.id);
+  if (room < 0) return;
+  // Give each turn a share. Short replies leave space for earlier ones.
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    const share = Math.floor(room / (i + 1));
+    let row = turn;
+    let cost = size(row);
+    for (let cap = 1024; cost > share && cap >= minLength; cap /= 2) {
+      row = shorten(turn, cap);
+      cost = size(row);
+    }
+    if (cost > room) break;
+    result.previousTurns.push(row);
+    room -= cost;
+  }
+  result.previousTurns.reverse();
+  return result;
 }
 function compact(t) {
   return {
@@ -110,14 +109,19 @@ function notes(raw, sources) {
   });
 }
 // Only a sanitized text resume point, never a pending command or screenshot.
-function progress(data) {
+function progress(data, key) {
   if (!data?.updates?.length) return;
-  const last = data.updates.at(-1);
   if (
-    typeof last.text !== "string" ||
-    !last.text.trim() ||
-    safeText(last.text) !== last.text ||
-    /\[(redacted|url|input|action|data)\]/.test(last.text)
+    !Array.isArray(data.updates) ||
+    data.updates.length > 12 ||
+    data.updates.some(
+      (u) =>
+        !Number.isSafeInteger(u?.revision) ||
+        typeof u.text !== "string" ||
+        !u.text.trim() ||
+        safeText(u.text, key) !== u.text ||
+        /\[(redacted|url|input|action|data)\]/.test(u.text),
+    )
   )
     return;
   if (
@@ -134,7 +138,9 @@ function progress(data) {
     frame: data.frame,
     progress: data.progress,
     uncertain: !!data.uncertain,
-    updates: [{ revision: data.revision, text: last.text }],
+    updates: data.updates
+      .slice(-12)
+      .map(({ revision, text }) => ({ revision, text })),
     milestones: data.milestones.slice(-6).map((m) => ({
       frame: m.frame,
       actions: m.actions.filter((a) =>
@@ -177,6 +183,7 @@ class Conversation {
     this.lastDispatch = undefined;
     this.referenceCalls = 0;
     this.referencesAt = 0;
+    this.#evidence = undefined;
     this.paused = undefined;
     this.serial = 0;
     this.last = 0;
@@ -226,7 +233,9 @@ class Conversation {
     this.settings = options(settings);
     if (!this.settings.summarize) {
       this.cancelBackground();
+      this.pending = this.pending.slice(-summaryBatch);
       this.references = [];
+      this.#evidence = undefined;
     }
     if (!this.settings.restore) {
       this.generation++;
@@ -234,6 +243,17 @@ class Conversation {
     }
     this.check();
     if (this.settings.restore && this.last) this.save();
+  }
+  // Never serialize pixels, task findings, or in-flight request objects.
+  #evidence;
+  keepEvidence(id, data) {
+    this.#evidence =
+      id && data && this.settings.summarize ? { id, data } : undefined;
+  }
+  takeEvidence(id) {
+    const saved = this.#evidence;
+    this.#evidence = undefined;
+    if (saved && saved.id === id && this.settings.summarize) return saved.data;
   }
   retirePause() {
     if (!this.paused) return;
@@ -284,25 +304,22 @@ class Conversation {
     });
     if (this.turns.length > limit) {
       this.pending.push(compact(this.turns.shift()));
-      this.pending = this.pending.slice(-12);
+      // Bursts of voice commands can preempt several successive batches.
+      // Keep unsummarized excerpts in memory until a batch succeeds.
+      if (!this.settings.summarize)
+        this.pending = this.pending.slice(-summaryBatch);
     }
     if (paused !== undefined) {
-      this.paused = progress(paused);
-      if (
-        this.paused &&
-        safeText(this.paused.updates[0].text, key) !==
-          this.paused.updates[0].text
-      )
-        this.paused = undefined;
+      this.paused = progress(paused, key);
+      if (!paused) this.#evidence = undefined;
     }
     this.check();
     this.save();
   }
-  context(query = "", display) {
+  context(query = "", display, budget = 16000) {
     this.check();
     if (!this.turns.length) return;
-    const previousTurns = select(this.turns, query);
-    const result = { previousTurns };
+    const result = { previousTurns: this.turns.slice() };
     const prior = this.turns.at(-1);
     if (!["cancelled", "preview"].includes(prior.status)) {
       const screen = this.lastScreen;
@@ -339,13 +356,7 @@ class Conversation {
           hits,
         }));
     }
-    while (size(result) > 16000 && result.earlierExcerpts?.length)
-      result.earlierExcerpts.shift();
-    while (size(result) > 16000 && result.earlierNotes?.length)
-      result.earlierNotes = result.earlierNotes.slice(1);
-    while (size(result) > 16000 && previousTurns.length > 1)
-      previousTurns.shift();
-    return result;
+    return fitTranscript(result, budget);
   }
   // Coarse, transient region hints only after a later model observation
   // agrees with both the preceding action and a visible change.
@@ -397,7 +408,7 @@ class Conversation {
       )
         return;
       const delay = Math.max(2500, this.lastAttempt + 30000 - this.now());
-      queue("summary", delay, () => this.summarize(wire, model, report));
+      queue("summary", delay, () => this.summarize(wire, model, report, next));
     };
     queue("references", voice ? 600 : 0, () =>
       this.maintain(wire, model, report, next),
@@ -406,8 +417,8 @@ class Conversation {
   maintain(wire, model, report, next) {
     return this.updateMemory("references", wire, model, report, next);
   }
-  summarize(wire, model, report) {
-    return this.updateMemory("summary", wire, model, report);
+  summarize(wire, model, report, next) {
+    return this.updateMemory("summary", wire, model, report, next);
   }
   async updateMemory(kind, wire, model, report, next) {
     this.check();
@@ -438,6 +449,7 @@ class Conversation {
       cancel: (status) => {
         finish(status);
         controller.abort();
+        if (recent && status === "timeout") next?.();
       },
     });
     const timeout = setTimeout(
@@ -448,7 +460,7 @@ class Conversation {
     report?.(kind, { status: "running" });
     const rows = recent
       ? refs.sources(this.turns, this.references)
-      : this.pending.slice();
+      : this.pending.slice(0, summaryBatch);
     const input = recent
       ? { previous: this.references, turns: rows }
       : { earlier: this.notes, turns: rows };
@@ -487,6 +499,8 @@ class Conversation {
       // Keep the local turn and excerpts. Never persist provider error bodies.
       if (this.background !== job) return;
       finish(stats ? "invalid" : "failed", stats);
+      // Retry a failed summary only after a new reply.
+      if (!recent) return;
     }
     next?.();
   }
@@ -550,7 +564,7 @@ class Conversation {
         };
       };
       this.turns = d.turns.slice(-limit).map(read);
-      this.pending = d.pending.slice(-12).map(read);
+      this.pending = d.pending.slice(-summaryBatch).map(read);
       if (
         d.notes.some(
           (n) => !Number.isSafeInteger(n.id) || !statuses.has(n.status),
@@ -606,7 +620,8 @@ class Conversation {
       referencesAt: this.referencesAt,
       references:
         this.referencesAt === this.turns.at(-1)?.id ? this.references : [],
-      pending: this.pending,
+      // Keep the existing encrypted restart snapshot limit.
+      pending: this.pending.slice(-summaryBatch),
       paused: this.paused,
     });
     this.writing = (async () => {

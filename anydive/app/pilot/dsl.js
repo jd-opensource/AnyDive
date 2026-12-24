@@ -1,6 +1,11 @@
 const { normalizeChord } = require("../commands");
 const { inspect } = require("../freefall/safety");
 const description = [
+  ...(process.platform === "darwin"
+    ? [
+        "On macOS, use scroll DY[,DX] at X,Y to target a pane. recall FRAME[,FRAME] alone retrieves past reference images by number without desktop input.",
+      ]
+    : []),
   "Use desktop for one ordered batch of up to 16 commands. One per line. Coordinates are integers 0..1000 per axis on the FULL selected display, origin top left, not pixels or crop coordinates. Never use app APIs.",
   "move X,Y [fast|balanced|deliberate], move +DX,-DY (both signed), click [X,Y], double [X,Y], right [X,Y], down, up, drag X,Y [speed], scroll DY[,DX] (+DY up), press KEY, hotkey MOD+KEY (cmd,ctrl,alt,shift), keydown MOD, keyup MOD, release. Balance held inputs in this batch. drag alone presses, moves and releases.",
   'type "text" or paste "text" (JSON quoted, escape newlines). sleep MS (0..5000), wait TIME (monotonic ms within 5 seconds), inspect [X,Y,W,H] for HD, observe [MS] for a fresh frame (short settle after input, full interval when watching without input), display INDEX to switch displays. End batch at inspect/observe/display. You receive a fresh image after each batch automatically.',
@@ -14,6 +19,7 @@ const verbs =
   "move click double right down up drag scroll press hotkey keydown keyup release type paste sleep wait inspect observe display label box circle highlight line arrow clear delete done".split(
     " ",
   );
+if (process.platform === "darwin") verbs.push("recall");
 const tool = {
   type: "custom",
   name: "desktop",
@@ -46,7 +52,7 @@ const desktopFunction = {
 const coordinates = [
   "Coordinate system: normalized_1000. Use integers 0..1000 on EACH axis of the full selected view. X increases rightward, Y downward.",
   "Top left = 0,0. Center = 500,500. Bottom right = 1000,1000. For a target 80% across and 90% down, use click 800,900.",
-  "Compute X = round(1000 * horizontal fraction), Y = round(1000 * vertical fraction). Never output pixels. Map detail crops back to the full view using crop [X,Y,W,H].",
+  "Compute X = round(1000 * horizontal fraction), Y = round(1000 * vertical fraction). Never use pixels for pointer coordinates. Map detail crops back to the full view using crop [X,Y,W,H].",
   "cursor uses the same grid or is null outside the view. Only move with two signed values uses relative offsets in grid units. Check all coordinates before calling desktop.",
 ].join(" ");
 function pilotInstructions(assisted = false, visualHints = false) {
@@ -134,7 +140,10 @@ function parseAll(input, platform = process.platform) {
         fail();
       return v;
     }
-    if (!verbs.includes(action)) fail("Use one supported command per line.");
+    if (!verbs.includes(action) && action !== "recall")
+      fail("Use one supported command per line.");
+    if (action === "recall" && (platform !== "darwin" || rows.length !== 1))
+      fail("Request recall alone on macOS.");
     if (action === "done" && rows.length !== 1)
       fail("Send done alone after checking the next screenshot.");
     if (
@@ -170,8 +179,19 @@ function parseAll(input, platform = process.platform) {
         if (rest || down === (action === "down")) fail();
         down = !down;
         break;
+      case "recall":
+        if (!/^\d{1,9}(?:,\d{1,9})?$/.test(rest))
+          fail("Use recall FRAME[,FRAME] alone.");
+        s.frames = rest.split(",").map((v) => number(v, 1, 999999999));
+        break;
       case "scroll": {
-        const fields = rest.split(",");
+        const parts = rest.split(/\s+at\s+/);
+        if (parts.length > 1) {
+          if (platform !== "darwin" || parts.length !== 2 || down || held.size)
+            fail();
+          position(parts[1]);
+        }
+        const fields = parts[0].split(",");
         if (fields.length > 2) fail();
         s.dy = number(fields[0], -3000, 3000);
         s.dx = number(fields[1] ?? "0", -3000, 3000);

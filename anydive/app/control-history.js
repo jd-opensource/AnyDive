@@ -25,7 +25,7 @@ function commands(value, key) {
 function metrics(raw) {
   if (!raw) return;
   const data = {};
-  for (const key of "round attempt revision capture encode settle firstPacket firstCommand modelMs execution overlap firstInput firstEffect keyAgeMs sinceAutoKeyMs bytes attempts retryMs afterFrame changeScore similarClicks overlappingCrops repeatedCycles".split(
+  for (const key of "round attempt revision capture encode settle firstPacket firstCommand modelMs execution overlap firstInput firstEffect keyAgeMs sinceAutoKeyMs bytes attempts retryMs afterFrame changeScore similarClicks overlappingCrops repeatedCycles stalledScrolls pastImages visualFacts taskItems pendingFrames unreadFrames recalledFrames motionFrames reviews stalledOutcomes".split(
     " ",
   )) {
     if (Number.isFinite(raw[key]) && raw[key] >= 0) data[key] = raw[key];
@@ -67,7 +67,7 @@ class ControlHistory {
           if (!Array.isArray(stored)) return;
           for (const row of stored) {
             if (row.state === "running") row.state = "interrupted";
-            for (const key of ["references", "summary"]) {
+            for (const key of ["references", "summary", "visual"]) {
               const job = row.memory?.[key];
               if (["queued", "running"].includes(job?.status))
                 job.status = "interrupted";
@@ -223,7 +223,7 @@ class ControlHistory {
       row.memory.context = { references: stats.references, notes: stats.notes };
     } else {
       if (
-        !["summary", "references"].includes(kind) ||
+        !["summary", "references", "visual"].includes(kind) ||
         ![
           "queued",
           "running",
@@ -241,6 +241,12 @@ class ControlHistory {
         if (count(stats[key])) job[key] = stats[key];
       if (job.tokens && stats.estimated === true) job.estimated = true;
       row.memory ??= {};
+      if (kind === "visual") {
+        const previous = row.memory.visual;
+        job.tokens = (previous?.tokens ?? 0) + (job.tokens ?? 0);
+        if (previous?.estimated) job.estimated = true;
+        if (previous?.count != null) job.count ??= previous.count;
+      }
       row.memory[kind] = job;
     }
     this.changed();
