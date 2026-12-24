@@ -596,12 +596,13 @@ app
     await run('$("dryRun").checked=false; $("dryRun").onchange()');
     await run('$("back").click()');
     console.log("Model preview stopped before execution and marked its target");
+    const compactWidth = process.platform === "darwin" ? 398 : 360;
     if (process.platform === "win32") {
       await check('innerWidth === 720 && panel.dataset.mode==="composer"');
       await run('$("expand").click()');
     }
-    await check("innerWidth === 360 && innerHeight <= 66");
-    assert.equal(bar.getBounds().width, 360);
+    await check(`innerWidth === ${compactWidth} && innerHeight <= 66`);
+    assert.equal(bar.getBounds().width, compactWidth);
     await check(
       process.platform === "win32"
         ? '!$("identity").offsetHeight && !$("activeModel").textContent'
@@ -610,7 +611,9 @@ app
     await run(
       'displayModel("ollama", "very-long-id-".repeat(30)); status("مرحبا ".repeat(200))',
     );
-    await check("innerHeight > 200 && innerHeight < 310 && innerWidth === 360");
+    await check(
+      `innerHeight > 200 && innerHeight < 310 && innerWidth === ${compactWidth}`,
+    );
     await check(
       'panel.scrollWidth <= panel.clientWidth && $("answer").scrollHeight > $("answer").clientHeight && $("activeModel").title === $("activeModel").textContent',
     );
@@ -620,7 +623,7 @@ app
     await check('innerWidth === 480 && !$("settings").hidden');
     await run('$("back").click()');
     await check(
-      "innerWidth === 360 && innerHeight <= 66 && document.activeElement === input",
+      `innerWidth === ${compactWidth} && innerHeight <= 66 && document.activeElement === input`,
     );
     console.log(
       "Compact bar, long reply, model label and settings round trip passed",
@@ -979,12 +982,14 @@ app
         );
         assert.deepEqual(commands, ["label local-command"]);
         if (process.platform === "darwin") {
-          const { globalShortcut } = require("electron");
+          const { globalShortcut, systemPreferences } = require("electron");
           const { register, unregister, isRegistered } = globalShortcut;
+          const trusted = systemPreferences.isTrustedAccessibilityClient;
           const { press, typing } = driver;
           let stopKey;
           let presses = 0;
           try {
+            systemPreferences.isTrustedAccessibilityClient = () => true;
             globalShortcut.register = (key, cb) => {
               assert.equal(key, "Escape");
               stopKey = cb;
@@ -1038,7 +1043,7 @@ app
             // Drive the real DeepSeek loop with synthetic captures and responses.
             // The first plan uses the old layout. The second is interrupted
             // after one key. The third must see progress, not replay that key.
-            const { desktopCapturer, systemPreferences } = require("electron");
+            const { desktopCapturer } = require("electron");
             const getSources = desktopCapturer.getSources;
             const getStatus = systemPreferences.getMediaAccessStatus;
             const synthetic = DeepSeekVision.prototype.ask;
@@ -1069,8 +1074,9 @@ app
                 );
               };
               DeepSeekVision.prototype.ask = async function (text) {
-                const original = this.request;
-                this.request = async (_, init) => {
+                const target = this.pilot ? this.pilot.wire : this;
+                const original = target.request;
+                target.request = async (_, init) => {
                   const body = JSON.parse(init.body);
                   const i = ++responses;
                   assert.equal(reads, i);
@@ -1082,6 +1088,13 @@ app
                       ["workArea"],
                     );
                     await wait(85);
+                  } else if (this.pilot) {
+                    const last = JSON.parse(
+                      body.messages[1].content,
+                    ).history.at(-1);
+                    assert.match(last.error, /Display changed/);
+                    assert.equal(last.completed, i === 2 ? 0 : 1);
+                    assert.equal(last.requested, i === 2 ? 1 : 2);
                   } else {
                     assert.match(
                       body.messages.at(-2).content,
@@ -1104,15 +1117,35 @@ app
                               type: "function",
                               function: {
                                 name: "desktop",
-                                arguments: JSON.stringify({
-                                  steps:
-                                    i === 1
-                                      ? [{ action: "press", text: "enter" }]
-                                      : [
-                                          { action: "press", text: "tab" },
-                                          { action: "press", text: "enter" },
-                                        ],
-                                }),
+                                arguments: JSON.stringify(
+                                  this.pilot
+                                    ? {
+                                        commands:
+                                          i === 1
+                                            ? "press enter"
+                                            : "press tab\npress enter",
+                                      }
+                                    : {
+                                        steps:
+                                          i === 1
+                                            ? [
+                                                {
+                                                  action: "press",
+                                                  text: "enter",
+                                                },
+                                              ]
+                                            : [
+                                                {
+                                                  action: "press",
+                                                  text: "tab",
+                                                },
+                                                {
+                                                  action: "press",
+                                                  text: "enter",
+                                                },
+                                              ],
+                                      },
+                                ),
                               },
                             },
                           ],
@@ -1122,7 +1155,7 @@ app
                 try {
                   await ask.call(this, text);
                 } finally {
-                  this.request = original;
+                  target.request = original;
                 }
               };
               await send("continue after display changes");
@@ -1159,6 +1192,7 @@ app
             assert(!bar.isVisible());
             console.log("Model Escape keeps the manual stop shortcut active");
           } finally {
+            systemPreferences.isTrustedAccessibilityClient = trusted;
             Object.assign(globalShortcut, {
               register,
               unregister,
@@ -1197,7 +1231,13 @@ app
     if (process.platform !== "linux") {
       assert(
         await run(
-          '!$("cloudVoice").hidden && $("realtimeSpeech").checked && !$("speechModelRow").hidden && $("speechModel").value==="gpt-realtime-2.1" && !$("speakReplies").checked && $("interfaceLanguage").value==="en" && !usesWhisper()',
+          '!$("cloudVoice").hidden && !$("realtimeSpeech").checked && $("speechModelRow").hidden && !$("speakReplies").checked && $("interfaceLanguage").value==="en" && usesWhisper()',
+        ),
+      );
+      await run('$("realtimeSpeech").click()');
+      assert(
+        await run(
+          'realtimeSpeech() && !$("speechModelRow").hidden && $("speechModel").value==="gpt-realtime-2.1" && !usesWhisper()',
         ),
       );
       await run('$("realtimeSpeech").click()');
