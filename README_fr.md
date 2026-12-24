@@ -299,11 +299,9 @@ Depuis la racine du dépôt, utilisez l’environnement `.venv` créé plus haut
 
 <h2 id="community">Communauté</h2>
 
-<p>Scannez un code QR avec WeChat pour rejoindre un groupe de discussion AnyDive. Pour les groupes 1 et 2, scannez le code avant le 24 décembre 2026. Pour le groupe 3, scannez-le avant le 27 décembre 2026.</p>
+<p>Scannez le code QR avec WeChat avant le 27 décembre 2026 pour rejoindre le groupe de discussion AnyDive 3.</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="Code QR WeChat du groupe de discussion AnyDive 1"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="Code QR WeChat du groupe de discussion AnyDive 2"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="Code QR WeChat du groupe de discussion AnyDive 3"></a>
 </p>
 

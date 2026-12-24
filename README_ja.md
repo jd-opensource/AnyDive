@@ -299,11 +299,9 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
 
 <h2 id="community">コミュニティ</h2>
 
-<p>WeChat で QR コードを読み取ると、AnyDive のグループに参加できます。グループ 1 と 2 は 2026 年 12 月 24 日より前に、グループ 3 は 2026 年 12 月 27 日より前に読み取ってください。</p>
+<p>AnyDive のディスカッショングループ 3 に参加するには、2026 年 12 月 27 日より前に WeChat で QR コードを読み取ってください。</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="AnyDive ディスカッショングループ 1 の WeChat QR コード"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="AnyDive ディスカッショングループ 2 の WeChat QR コード"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="AnyDive ディスカッショングループ 3 の WeChat QR コード"></a>
 </p>
 

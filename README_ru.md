@@ -299,11 +299,9 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
 
 <h2 id="community">Сообщество</h2>
 
-<p>Отсканируйте QR-код в WeChat, чтобы вступить в группу обсуждения AnyDive. Коды групп 1 и 2 нужно отсканировать до 24 декабря 2026 года, а код группы 3 — до 27 декабря 2026 года.</p>
+<p>Отсканируйте QR-код в WeChat до 27 декабря 2026 года, чтобы вступить в группу обсуждения AnyDive № 3.</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="QR-код WeChat для группы обсуждения AnyDive № 1"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="QR-код WeChat для группы обсуждения AnyDive № 2"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="QR-код WeChat для группы обсуждения AnyDive № 3"></a>
 </p>
 

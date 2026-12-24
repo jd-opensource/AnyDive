@@ -299,11 +299,9 @@ Verwende vom Stammverzeichnis des Repositorys aus die oben erstellte Umgebung `.
 
 <h2 id="community">Community</h2>
 
-<p>Scanne einen QR-Code mit WeChat, um einer AnyDive-Diskussionsgruppe beizutreten. Scanne die Codes für die Gruppen 1 und 2 vor dem 24. Dezember 2026 und den Code für Gruppe 3 vor dem 27. Dezember 2026.</p>
+<p>Scanne den QR-Code vor dem 27. Dezember 2026 mit WeChat, um der AnyDive-Diskussionsgruppe 3 beizutreten.</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="WeChat-QR-Code für die AnyDive-Diskussionsgruppe 1"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="WeChat-QR-Code für die AnyDive-Diskussionsgruppe 2"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="WeChat-QR-Code für die AnyDive-Diskussionsgruppe 3"></a>
 </p>
 

@@ -299,11 +299,9 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: application/json' \
 
 <h2 id="community">커뮤니티</h2>
 
-<p>WeChat으로 QR 코드를 스캔해 AnyDive 토론 그룹에 참여하세요. 1번과 2번 그룹은 2026년 12월 24일 전에, 3번 그룹은 2026년 12월 27일 전에 스캔하세요.</p>
+<p>2026년 12월 27일 전에 WeChat으로 QR 코드를 스캔해 AnyDive 3번 토론 그룹에 참여하세요.</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="AnyDive 토론 그룹 1의 WeChat QR 코드"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="AnyDive 토론 그룹 2의 WeChat QR 코드"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="AnyDive 토론 그룹 3의 WeChat QR 코드"></a>
 </p>
 

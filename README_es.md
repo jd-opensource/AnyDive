@@ -299,11 +299,9 @@ Desde la raíz del repositorio, usa el entorno `.venv` que creaste antes. El pri
 
 <h2 id="community">Comunidad</h2>
 
-<p>Escanea un código QR con WeChat para unirte a un grupo de debate de AnyDive. Escanea los códigos de los grupos 1 y 2 antes del 24 de diciembre de 2026 y el del grupo 3 antes del 27 de diciembre de 2026.</p>
+<p>Escanea el código QR con WeChat antes del 27 de diciembre de 2026 para unirte al grupo de debate 3 de AnyDive.</p>
 
 <p align="center">
-  <a href="docs/media/anydive-wechat-group.jpg"><img src="docs/media/anydive-wechat-group.jpg" width="258" alt="Código QR de WeChat para el grupo de debate 1 de AnyDive"></a>
-  <a href="docs/media/anydive-wechat-group-2.jpg"><img src="docs/media/anydive-wechat-group-2.jpg" width="258" alt="Código QR de WeChat para el grupo de debate 2 de AnyDive"></a>
   <a href="docs/media/anydive-wechat-group-3.jpg"><img src="docs/media/anydive-wechat-group-3.jpg" width="265" alt="Código QR de WeChat para el grupo de debate 3 de AnyDive"></a>
 </p>
 
