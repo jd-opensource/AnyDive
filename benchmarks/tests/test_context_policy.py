@@ -6,6 +6,7 @@ from benchmarks.core.model import (
     BlockWindowedImagesPolicy,
     CompactionPolicy,
     FullHistoryPolicy,
+    OpenAIChatTransport,
     WindowedImagesPolicy,
     build_context_policy,
     encode_frame_base64,
@@ -245,6 +246,74 @@ class ContextPolicyTests(unittest.TestCase):
         self.assertEqual(out_8[: len(out_7)], out_7)
         # Once the stride boundary is crossed, the compacted summary advances in a single block.
         self.assertNotEqual(out_8[1]["content"], out_9[1]["content"])
+
+    def test_transport_effort_mapping_across_profiles(self) -> None:
+        transport = OpenAIChatTransport(base_url="http://127.0.0.1:8000/v1", model="test-model")
+        msgs = [{"role": "user", "content": "hi"}]
+
+        for low_effort in ("none", "low"):
+            qwen_low = transport._build_payload(msgs, profile=get_profile("qwen3_vl"), sampling=None, effort=low_effort)
+            self.assertFalse(qwen_low["chat_template_kwargs"]["enable_thinking"])
+            self.assertNotIn("reasoning_effort", qwen_low["chat_template_kwargs"])
+            self.assertNotIn("reasoning_effort", qwen_low)
+
+        qwen_med = transport._build_payload(msgs, profile=get_profile("qwen3_vl"), sampling=None, effort="medium")
+        self.assertTrue(qwen_med["chat_template_kwargs"]["enable_thinking"])
+        self.assertNotIn("reasoning_effort", qwen_med["chat_template_kwargs"])
+        self.assertNotIn("reasoning_effort", qwen_med)
+
+        dash_low = transport._build_payload(
+            msgs,
+            profile=get_profile("openai_chat"),
+            sampling={"enable_thinking": True, "thinking_budget": 512},
+            effort="low",
+        )
+        self.assertFalse(dash_low["enable_thinking"])
+        self.assertNotIn("thinking_budget", dash_low)
+        self.assertNotIn("reasoning_effort", dash_low)
+
+        dash_med = transport._build_payload(
+            msgs,
+            profile=get_profile("openai_chat"),
+            sampling={"enable_thinking": True, "thinking_budget": 512},
+            effort="medium",
+        )
+        self.assertTrue(dash_med["enable_thinking"])
+        self.assertEqual(dash_med["thinking_budget"], 512)
+        self.assertNotIn("reasoning_effort", dash_med)
+
+        ds_low = transport._build_payload(msgs, profile=get_profile("deepseek_chat"), sampling=None, effort="low")
+        self.assertEqual(ds_low["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", ds_low)
+
+        ds_high = transport._build_payload(msgs, profile=get_profile("deepseek_flash"), sampling=None, effort="xhigh")
+        self.assertEqual(ds_high["thinking"], {"type": "enabled"})
+        self.assertNotIn("reasoning_effort", ds_high)
+
+        oai_low = transport._build_payload(msgs, profile=get_profile("gpt6_terra"), sampling=None, effort="low")
+        self.assertEqual(oai_low["reasoning_effort"], "low")
+
+        oai_xhigh = transport._build_payload(msgs, profile=get_profile("gpt6_terra"), sampling=None, effort="xhigh")
+        self.assertEqual(oai_xhigh["reasoning_effort"], "high")
+
+        qwen_cloud = OpenAIChatTransport(base_url="https://dashscope.aliyuncs.com/compatible-mode/v1", model="qwen3.8-max")
+        qc_low = qwen_cloud._build_payload(msgs, profile=get_profile("openai_chat"), sampling=None, effort="low")
+        self.assertFalse(qc_low["enable_thinking"])
+        self.assertNotIn("reasoning_effort", qc_low)
+        qc_med = qwen_cloud._build_payload(msgs, profile=get_profile("openai_chat"), sampling=None, effort="medium")
+        self.assertTrue(qc_med["enable_thinking"])
+        self.assertNotIn("reasoning_effort", qc_med)
+
+        # Generic non-reasoning OpenAI-compatible robot endpoints (e.g. gpt-4o or custom VLA servers)
+        # must never receive an unsupported top-level reasoning_effort parameter.
+        custom_vla = OpenAIChatTransport(base_url="http://127.0.0.1:8000/v1", model="rua-vla-policy-7b")
+        vla_payload = custom_vla._build_payload(msgs, profile=get_profile("openai_chat"), sampling=None, effort="low")
+        self.assertNotIn("reasoning_effort", vla_payload)
+        self.assertNotIn("enable_thinking", vla_payload)
+
+        gpt5_tr = OpenAIChatTransport(base_url="https://api.openai.com/v1", model="gpt-5.2")
+        gpt5_payload = gpt5_tr._build_payload(msgs, profile=get_profile("openai_chat"), sampling=None, effort="medium")
+        self.assertEqual(gpt5_payload["reasoning_effort"], "medium")
 
 
 if __name__ == "__main__":

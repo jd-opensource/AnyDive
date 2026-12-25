@@ -206,6 +206,7 @@ class TurnTrace:
     error: str | None = None
     cached_tokens: int | None = None
     ttft_s: float | None = None
+    effort: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

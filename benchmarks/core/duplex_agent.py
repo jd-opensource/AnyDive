@@ -43,12 +43,48 @@ class AdaptiveEffortController:
 
     def __init__(self, initial: str = "low", *, enabled: bool = True) -> None:
         self.enabled = enabled
-        self._idx = self.LEVELS.index(initial) if initial in self.LEVELS else 0
+        self._initial_idx = self.LEVELS.index(initial) if initial in self.LEVELS else 0
+        self._idx = self._initial_idx
         self._stall_streak = 0
+        # Lock phase/event escalations across intermediate frame outcomes until a
+        # coarse action commits, preventing `on_outcome("reached")` from dropping
+        # effort back to `low` before the follow-up turn actually runs.
+        self._hold_escalation = False
 
     @property
     def current(self) -> str:
         return self.LEVELS[self._idx]
+
+    def reset(self) -> str:
+        self._idx = self._initial_idx
+        self._stall_streak = 0
+        self._hold_escalation = False
+        return self.current
+
+    def _ensure_at_least(self, level: str) -> str:
+        if not self.enabled or level not in self.LEVELS:
+            return self.current
+        target = self.LEVELS.index(level)
+        if self._idx < target:
+            self._idx = target
+        self._stall_streak = 0
+        self._hold_escalation = True
+        return self.current
+
+    def on_event(self, kind: str) -> str:
+        if not self.enabled:
+            return self.current
+        if kind in ("instruction_update", "user_utterance", "scene_change"):
+            return self._ensure_at_least("medium")
+        return self.current
+
+    def on_action(self, *, is_fine: bool) -> str:
+        if not self.enabled:
+            return self.current
+        if is_fine:
+            return self._ensure_at_least("medium")
+        self._hold_escalation = False
+        return self.current
 
     def on_outcome(self, phase: str, diff_score: float) -> str:
         if not self.enabled:
@@ -60,7 +96,7 @@ class AdaptiveEffortController:
                 self._stall_streak = 0
         elif phase in ("reached", "executing") and diff_score >= 0.015:
             self._stall_streak = 0
-            if self._idx > 0:
+            if not self._hold_escalation and self._idx > 0:
                 self._idx -= 1
         return self.current
 
@@ -190,6 +226,7 @@ class _PlanPipe:
     sent: bool = False
     stopping: bool = False
     task: asyncio.Task[None] | None = None
+    effort: str = "default"
 
 
 class StreamingDuplexAgent:
@@ -251,6 +288,8 @@ class StreamingDuplexAgent:
         messages: list[dict[str, Any]] = []
         turns: list[TurnTrace] = []
         chunk_rewards: list[float] = []
+        side_channel_traces: list[dict[str, Any]] = []
+        side_tasks: set[asyncio.Task[None]] = set()
 
         stats = {
             "frames_streamed": 0,
@@ -265,6 +304,7 @@ class StreamingDuplexAgent:
             "motion_compensations": 0,
             "mid_motion_replans": 0,
             "fine_motion_holds": 0,
+            "side_channel_queries": 0,
             "total_prompt_tokens": 0,
             "total_cached_tokens": None,
             "total_completion_tokens": 0,
@@ -326,12 +366,14 @@ class StreamingDuplexAgent:
 
             user_msg = _build_video_user_message(pkt_snap, recent_pkts, notes or None)
             prepared = self.context_policy.prepare(list(messages) + [user_msg], profile=self.profile)
+            effort_snap = effort_ctrl.current if self.config.adaptive_effort else "default"
             pipe = _PlanPipe(
                 req_id=req_id,
                 rev=rev_snap,
                 pkt_snap=pkt_snap,
                 user_msg=user_msg,
                 t_sim_start=pkt_snap.t_sim,
+                effort=effort_snap,
             )
 
             def _on_transport(event: str) -> None:
@@ -366,7 +408,7 @@ class StreamingDuplexAgent:
                             prepared,
                             profile=self.profile,
                             sampling=self.config.sampling,
-                            effort=effort_ctrl.current if self.config.adaptive_effort else "default",
+                            effort=pipe.effort,
                             on_transport=_on_transport,
                             early_stop_predicate=early_pred,
                         )
@@ -444,16 +486,81 @@ class StreamingDuplexAgent:
                             ev = pending_events.pop(0)
                             await env.inject_event(ev)
                             dispatched_events.append(ev.to_dict())
-                            unanswered_event_t = ev.t_sim
+                            if ev.kind in ("readonly_query", "side_query"):
+                                q_text = str(
+                                    ev.payload.get("question") or ev.payload.get("text") or ""
+                                ).strip()
+                                if q_text:
+                                    msg_snap = list(messages)
+                                    recent_snap = ring.recent(self.config.video_frames_per_turn)
+                                    goal_snap = instruction
+
+                                    async def _run_side(
+                                        q: str = q_text,
+                                        t_ev: float = ev.t_sim,
+                                        pkt_s: VideoFramePacket = pkt,
+                                        rec_s: list[VideoFramePacket] = recent_snap,
+                                        msgs_s: list[dict[str, Any]] = msg_snap,
+                                        g_s: str = goal_snap,
+                                    ) -> None:
+                                        side_eff = "low" if self.config.adaptive_effort else "default"
+                                        try:
+                                            ans, s_res = await query_forked_side_channel(
+                                                messages=msgs_s,
+                                                latest_pkt=pkt_s,
+                                                recent_pkts=rec_s,
+                                                question=q,
+                                                transport=self.transport,
+                                                profile=self.profile,
+                                                context_policy=self.context_policy,
+                                                active_goal=g_s,
+                                                sampling=self.config.sampling,
+                                                effort=side_eff,
+                                            )
+                                        except asyncio.CancelledError:
+                                            return
+                                        except Exception as exc:
+                                            side_channel_traces.append(
+                                                {
+                                                    "t_sim": t_ev,
+                                                    "question": q,
+                                                    "answer": "",
+                                                    "error": str(exc),
+                                                }
+                                            )
+                                            return
+                                        if stop_event.is_set():
+                                            return
+                                        stats["side_channel_queries"] += 1
+                                        side_channel_traces.append(
+                                            {
+                                                "t_sim": t_ev,
+                                                "question": q,
+                                                "answer": ans,
+                                                "wall_time_s": s_res.wall_time_s,
+                                                "ttft_s": s_res.ttft_s,
+                                                "prompt_tokens": s_res.prompt_tokens,
+                                                "cached_tokens": s_res.cached_tokens,
+                                            }
+                                        )
+
+                                    st_task = asyncio.create_task(_run_side())
+                                    side_tasks.add(st_task)
+                                    st_task.add_done_callback(side_tasks.discard)
+                                continue
+
                             scene_rev += 1
                             if ev.kind in ("pause", "stop"):
                                 paused = True
                                 active_action_is_fine = False
                                 stats["action_preemptions"] += 1
                                 _prune_pipes()
+                                await env.preempt_action()
                             elif ev.kind == "resume":
                                 paused = False
+                                unanswered_event_t = ev.t_sim
                             elif ev.kind == "instruction_update":
+                                unanswered_event_t = ev.t_sim
                                 new_inst = str(ev.payload.get("instruction", "")).strip()
                                 if new_inst:
                                     instruction = new_inst
@@ -468,6 +575,7 @@ class StreamingDuplexAgent:
                                         messages[0]["content"] = JsonBlockProtocol.system_prompt(
                                             env.spec.environment_prompt, instruction
                                         )
+                                effort_ctrl.on_event(ev.kind)
                                 # Only the latest goal counts if the previous one is still pending.
                                 pending_event_notes[:] = [
                                     n for n in pending_event_notes if not n.startswith("INSTRUCTION UPDATED")
@@ -476,6 +584,8 @@ class StreamingDuplexAgent:
                                     f"INSTRUCTION UPDATED — stop the previous goal immediately and follow ONLY the new TASK: {new_inst}"
                                 )
                             elif ev.kind == "user_utterance":
+                                unanswered_event_t = ev.t_sim
+                                effort_ctrl.on_event(ev.kind)
                                 pending_event_notes.append(f"User says: {ev.payload.get('text', '')}")
                             if not paused:
                                 plan_trigger.set()
@@ -507,6 +617,7 @@ class StreamingDuplexAgent:
                             and pkt.action_phase == "idle"
                             and _has_current_pipe()
                         ):
+                            effort_ctrl.on_event("scene_change")
                             scene_rev += 1
                             plan_trigger.set()
 
@@ -515,7 +626,8 @@ class StreamingDuplexAgent:
                                 active_action_is_fine = False
                                 fine_hold_recorded = False
                                 if not paused and not _has_current_pipe():
-                                    effort_ctrl.on_outcome(pkt.action_phase, diff)
+                                    if pkt.action_phase != "idle":
+                                        effort_ctrl.on_outcome(pkt.action_phase, diff)
                                     plan_trigger.set()
                         elif (
                             pkt.action_phase == "executing"
@@ -532,6 +644,7 @@ class StreamingDuplexAgent:
                                     fine_hold_recorded = True
                             else:
                                 stats["mid_motion_replans"] += 1
+                                effort_ctrl.on_outcome(pkt.action_phase, diff)
                                 plan_trigger.set()
 
                         if (
@@ -617,6 +730,7 @@ class StreamingDuplexAgent:
                                     think_virtual_s=0.0,
                                     env_wall_s=0.0,
                                     cancelled=True,
+                                    effort=pipe.effort if pipe.effort != "default" else None,
                                 )
                             )
                         elif exc is not None:
@@ -651,6 +765,7 @@ class StreamingDuplexAgent:
                                         think_virtual_s=0.0,
                                         env_wall_s=0.0,
                                         cancelled=True,
+                                        effort=pipe.effort if pipe.effort != "default" else None,
                                     )
                                 )
                             else:
@@ -703,6 +818,7 @@ class StreamingDuplexAgent:
                                             response_text=model_res.text,
                                             reasoning_text=model_res.reasoning_text,
                                             error=str(parse_exc),
+                                            effort=pipe.effort if pipe.effort != "default" else None,
                                         )
                                     )
                                     stop_event.set()
@@ -727,6 +843,7 @@ class StreamingDuplexAgent:
                                     fine_distance_cm=self.config.fine_distance_cm,
                                     fine_angle_rad=self.config.fine_angle_rad,
                                 )
+                                effort_ctrl.on_action(is_fine=active_action_is_fine)
                                 fine_hold_recorded = False
 
                                 t_env0 = time.monotonic()
@@ -768,6 +885,7 @@ class StreamingDuplexAgent:
                                         outcome=status.status,
                                         response_text=model_res.text,
                                         reasoning_text=model_res.reasoning_text,
+                                        effort=pipe.effort if pipe.effort != "default" else None,
                                     )
                                 )
                                 turn_idx += 1
@@ -784,6 +902,9 @@ class StreamingDuplexAgent:
                 elif not done and end_reason == EndReason.ENV:
                     end_reason = EndReason.TIME_LIMIT
 
+                if side_tasks:
+                    await asyncio.gather(*list(side_tasks), return_exceptions=True)
+
             finally:
                 stop_event.set()
                 for waiter in (trigger_task, result_task):
@@ -792,7 +913,10 @@ class StreamingDuplexAgent:
                 _prune_pipes()
                 bg_tasks: list[asyncio.Task[Any]] = [
                     p.task for p in list(live_pipes) if p.task is not None
-                ]
+                ] + list(side_tasks)
+                for st in list(side_tasks):
+                    if not st.done():
+                        st.cancel()
                 for bg in (producer_task, prewarm_task, trigger_task, result_task):
                     if bg is not None:
                         if not bg.done():
@@ -812,6 +936,8 @@ class StreamingDuplexAgent:
             "effective_stream_fps": round(stats["frames_streamed"] / wall_total, 2),
             "event_reaction_latencies_s": event_reaction_latencies,
         }
+        if side_channel_traces:
+            metrics["side_channel_traces"] = side_channel_traces
         return TrajectoryRecord(
             step=step,
             uid=episode.uid,
@@ -886,3 +1012,76 @@ def _build_video_user_message(
             blocks.append({"type": "text", "text": label})
             blocks.append({"type": "image", "frame": frame})
     return {"role": "user", "content": blocks}
+
+
+_READONLY_FALLBACK_SYSTEM_PROMPT = (
+    "You are a visual side-channel observer for a real-time agent harness. "
+    "Answer only the user's question concisely in their language using the live camera frames. "
+    "Do NOT output any action JSON block."
+)
+
+
+def build_readonly_side_message(
+    latest_pkt: VideoFramePacket,
+    recent_pkts: list[VideoFramePacket],
+    question: str,
+    *,
+    active_goal: str = "",
+) -> dict[str, Any]:
+    goal_clause = (
+        f" Active task (do NOT modify or advance): {active_goal}." if active_goal else ""
+    )
+    header = (
+        "[READ-ONLY SIDE-CHANNEL QUERY — answer only the user's question concisely in their "
+        f"language from the current observation; do NOT output a ```json action block.]{goal_clause}\n"
+        f"Question: {question.strip()}"
+    )
+    state_text = JsonBlockProtocol.turn_text(latest_pkt.state, event_notes=[header])
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": state_text}]
+    pkts = recent_pkts or [latest_pkt]
+    for pkt in pkts:
+        multi = len(pkts) > 1
+        for frame in pkt.frames:
+            label = f"[{frame.name} @ t={pkt.t_sim:.2f}s]" if multi else f"[{frame.name}]"
+            blocks.append({"type": "text", "text": label})
+            blocks.append({"type": "image", "frame": frame})
+    return {"role": "user", "content": blocks}
+
+
+async def query_forked_side_channel(
+    *,
+    messages: list[dict[str, Any]],
+    latest_pkt: VideoFramePacket,
+    recent_pkts: list[VideoFramePacket],
+    question: str,
+    transport: ModelTransport,
+    profile: ModelProfile,
+    context_policy: ContextPolicy,
+    active_goal: str = "",
+    sampling: dict[str, Any] | None = None,
+    effort: str = "low",
+) -> tuple[str, ModelTurnResult]:
+    """Fork an ephemeral read-only turn off `messages` without mutating the main prefix."""
+    base = (
+        list(messages)
+        if messages
+        else [{"role": "system", "content": _READONLY_FALLBACK_SYSTEM_PROMPT}]
+    )
+    side_msg = build_readonly_side_message(
+        latest_pkt,
+        recent_pkts,
+        question,
+        active_goal=active_goal,
+    )
+    prepared = context_policy.prepare(base + [side_msg], profile=profile)
+    res = await transport.generate(
+        prepared,
+        profile=profile,
+        sampling=sampling,
+        effort=effort,
+    )
+    raw = res.text
+    if profile.think_end and profile.think_end in raw:
+        raw = raw.rpartition(profile.think_end)[2]
+    cleaned = JsonBlockProtocol.JSON_BLOCK_PATTERN.sub("", raw).strip()
+    return (cleaned or raw.strip()), res

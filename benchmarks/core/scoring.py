@@ -77,6 +77,8 @@ def summarize_records(
     ttft_latencies: list[float] = []
     event_latencies: list[float] = []
     completion_tokens: list[int] = []
+    reasoning_tokens: list[int] = []
+    effort_counts: Counter[str] = Counter()
     total_prompt_tokens = 0
     total_cached_tokens = 0
     cache_reported_turns = 0
@@ -125,6 +127,10 @@ def summarize_records(
                 ttft_latencies.append(float(turn["ttft_s"]))
             if "completion_tokens" in turn:
                 completion_tokens.append(int(turn["completion_tokens"]))
+            if not turn.get("cancelled") and "reasoning_tokens" in turn:
+                reasoning_tokens.append(int(turn["reasoning_tokens"]))
+            if not turn.get("cancelled") and turn.get("effort"):
+                effort_counts[str(turn["effort"])] += 1
             # Include only turns where the server reported cached_tokens so
             # unreported turns do not dilute prefix_cache_hit_rate toward 0.
             p_tok = int(turn.get("prompt_tokens") or 0)
@@ -194,6 +200,14 @@ def summarize_records(
             rt_metrics["total_prompt_tokens"] = total_prompt_tokens
             rt_metrics["total_cached_tokens"] = total_cached_tokens
             rt_metrics["prefix_cache_hit_rate"] = total_cached_tokens / total_prompt_tokens
+        if any(r > 0 for r in reasoning_tokens) or (effort_counts and reasoning_tokens):
+            total_reasoning = sum(reasoning_tokens)
+            rt_metrics["mean_reasoning_tokens_per_turn"] = total_reasoning / len(reasoning_tokens)
+            total_comp = sum(completion_tokens)
+            if total_comp > 0 and total_reasoning <= total_comp:
+                rt_metrics["reasoning_token_share"] = total_reasoning / total_comp
+        if effort_counts:
+            rt_metrics["effort_counts"] = dict(effort_counts)
         summary["realtime_metrics"] = rt_metrics
     if detected_tag is not None:
         summary["run_tag"] = detected_tag
@@ -250,6 +264,18 @@ def format_summary_table(summary: dict[str, Any]) -> str:
                 f"Prefix cache: {rt['prefix_cache_hit_rate'] * 100:.1f}% "
                 f"({rt['total_cached_tokens']}/{rt['total_prompt_tokens']} prompt tokens)"
             )
+        if "mean_reasoning_tokens_per_turn" in rt:
+            share_str = (
+                f" ({rt['reasoning_token_share'] * 100:.1f}% of completion)"
+                if "reasoning_token_share" in rt
+                else ""
+            )
+            lines.append(
+                f"Reasoning: mean_tok/turn={rt['mean_reasoning_tokens_per_turn']:.1f}{share_str}"
+            )
+        if rt.get("effort_counts"):
+            eff_str = ", ".join(f"{k}={v}" for k, v in rt["effort_counts"].items())
+            lines.append(f"Effort tiers: {eff_str}")
         if rt.get("events_measured"):
             lines.append(
                 f"Events ({rt['events_measured']}): reaction p50={rt['event_reaction_s_p50']:.2f}s, "
