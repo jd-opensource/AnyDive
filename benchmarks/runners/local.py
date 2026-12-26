@@ -186,10 +186,19 @@ class AsyncEvalRunner:
                 if self.progress_callback is not None:
                     self.progress_callback(done_n, total, record)
 
+        tasks = []
         try:
-            tasks = [asyncio.create_task(_run_one(ep)) for ep in remaining]
+            for ep in remaining:
+                tasks.append(asyncio.create_task(_run_one(ep)))
             if tasks:
                 await asyncio.gather(*tasks)
+        except BaseException:
+            # A failed gather leaves siblings running. Drain them before closing
+            # their environments or allowing a resume to reuse these files.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         finally:
             for env in created_envs:
                 shutdown = getattr(env, "shutdown", None)

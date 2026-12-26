@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import tempfile
@@ -70,6 +71,71 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
             eval_sum = json.loads((out_dir / "eval_0_summary.json").read_text())
             self.assertEqual(eval_sum["episodes"], 4)
             self.assertEqual(len(load_jsonl_records(out_dir / "eval_0.jsonl")), 4)
+
+    async def test_failed_run_cannot_append_after_resume(self) -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+        drained_at_shutdown = []
+
+        class DelayedBackend(_FakeLiberoBackend):
+            async def rollout(self, env_args, history, action):
+                if action is not None and env_args["task_id"] == 1:
+                    await started.wait()
+                    raise RuntimeError("rollout failed")
+                if action is not None and env_args["task_id"] == 2:
+                    started.set()
+                    try:
+                        await release.wait()
+                    finally:
+                        finished.set()
+                return await super().rollout(env_args, history, action)
+
+        class TrackedEnv(LiberoBenchmarkEnv):
+            async def shutdown(self):
+                drained_at_shutdown.append(finished.is_set())
+                await super().shutdown()
+
+        episodes = [
+            EpisodeSpec(
+                benchmark="libero",
+                data_source="libero_spatial",
+                env_class="benchmarks.sim.libero.sim_env.LiberoSimEnv",
+                env_args={"suite": "libero_spatial", "task_id": i, "trial_id": 0},
+                index=i,
+            )
+            for i in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = AsyncEvalRunner(
+                env_factory=lambda: TrackedEnv(
+                    backend=DelayedBackend(succeed_on_step=1)
+                ),
+                agent=JsonPoseAgent(MockPolicyTransport()),
+                output_dir=tmp,
+                concurrency=2,
+            )
+            with self.assertRaisesRegex(RuntimeError, "rollout failed"):
+                await asyncio.wait_for(runner.run(episodes), timeout=5)
+            retry = AsyncEvalRunner(
+                env_factory=lambda: LiberoBenchmarkEnv(
+                    backend=_FakeLiberoBackend(succeed_on_step=1)
+                ),
+                agent=runner.agent,
+                output_dir=tmp,
+                resume=True,
+            )
+            summary = await retry.run(episodes)
+            release.set()
+            await asyncio.wait_for(finished.wait(), timeout=5)
+
+            self.assertEqual(summary["episodes"], len(episodes))
+            for filename in ("trajectories.jsonl", "eval_0.jsonl"):
+                rows = load_jsonl_records(Path(tmp) / filename)
+                self.assertCountEqual(
+                    [r["uid"] for r in rows], [ep.uid for ep in episodes]
+                )
+            self.assertEqual(drained_at_shutdown, [True, True])
 
     async def test_resume_after_interrupted_write(self) -> None:
         episodes = [
