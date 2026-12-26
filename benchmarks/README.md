@@ -119,6 +119,10 @@ python3 -m benchmarks check \
 
 ## Evaluating Models
 
+Use a separate output directory for each clock mode. Both `--resume` and
+`benchmarks score` reject conflicting `run_tag.clock_mode` values. Older
+records and compact exports without a clock mode remain readable.
+
 ```bash
 # LIBERO stratified 200-episode subset with windowed image context policy
 python3 -m benchmarks eval \
