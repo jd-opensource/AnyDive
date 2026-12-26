@@ -23,7 +23,7 @@ def _episode_key(env_args: dict[str, Any]) -> str:
 
 
 def _resume_records(
-    traj_path: Path, eval_path: Path, step: int, model: str
+    traj_path: Path, eval_path: Path, step: int, model: str, clock_mode: str
 ) -> list[dict[str, Any]]:
     """Treat the trajectory log as authoritative, even between the two writes."""
     records = []
@@ -45,11 +45,18 @@ def _resume_records(
             if not isinstance(record, dict) or type(record.get("step")) is not int or record["step"] != step:
                 raise ValueError(f"Invalid trajectory or mismatched step in {traj_path}")
             tag = record.get("run_tag")
-            if isinstance(tag, dict) and tag.get("model") and tag["model"] != model:
-                raise ValueError(
-                    f"Cannot resume {traj_path}: model mismatch "
-                    f"(saved {tag['model']!r}, requested {model!r}). Use a separate output directory."
-                )
+            if isinstance(tag, dict):
+                if tag.get("model") and tag["model"] != model:
+                    raise ValueError(
+                        f"Cannot resume {traj_path}: model mismatch "
+                        f"(saved {tag['model']!r}, requested {model!r}). Use a separate output directory."
+                    )
+                saved_clock = tag.get("clock_mode")
+                if saved_clock and saved_clock != clock_mode:
+                    raise ValueError(
+                        f"Cannot resume {traj_path}: clock mode mismatch "
+                        f"(saved {saved_clock!r}, requested {clock_mode!r}). Use a separate output directory."
+                    )
             records.append(record)
 
     # Stage the complete export before changing either file. A crash between
@@ -112,7 +119,11 @@ class AsyncEvalRunner:
             raise ValueError(f"Cannot resume {eval_path} without its trajectory log")
         if self.resume and traj_path.exists():
             completed_records = _resume_records(
-                traj_path, eval_path, self.step, self.agent.transport.model_name
+                traj_path,
+                eval_path,
+                self.step,
+                self.agent.transport.model_name,
+                self.agent.config.clock_mode.value,
             )
             for rec in completed_records:
                 if isinstance(rec.get("env_args"), dict):
@@ -175,10 +186,19 @@ class AsyncEvalRunner:
                 if self.progress_callback is not None:
                     self.progress_callback(done_n, total, record)
 
+        tasks = []
         try:
-            tasks = [asyncio.create_task(_run_one(ep)) for ep in remaining]
+            for ep in remaining:
+                tasks.append(asyncio.create_task(_run_one(ep)))
             if tasks:
                 await asyncio.gather(*tasks)
+        except BaseException:
+            # A failed gather leaves siblings running. Drain them before closing
+            # their environments or allowing a resume to reuse these files.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         finally:
             for env in created_envs:
                 shutdown = getattr(env, "shutdown", None)

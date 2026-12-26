@@ -83,6 +83,7 @@ def summarize_records(
 
     detected_tag = run_tag
     expected_model = (run_tag or {}).get("model")
+    expected_clock = (run_tag or {}).get("clock_mode")
     for index, rec in enumerate(records, start=1):
         # Legacy exports may lack a step. Never relabel an explicit one.
         recorded_step = rec.get("step", step)
@@ -106,7 +107,7 @@ def summarize_records(
         if isinstance(tag, dict):
             if detected_tag is None:
                 detected_tag = tag
-            # Compact exports and older trajectories may not identify the model.
+            # Compact exports and older trajectories may omit the model or clock mode.
             model = tag.get("model")
             if model:
                 if expected_model and model != expected_model:
@@ -115,6 +116,14 @@ def summarize_records(
                         "Score each model separately."
                     )
                 expected_model = model
+            clock = tag.get("clock_mode")
+            if clock:
+                if expected_clock and clock != expected_clock:
+                    raise ValueError(
+                        f"clock mode mismatch at record {index}: found {clock!r}, expected {expected_clock!r}. "
+                        "Score each clock mode separately."
+                    )
+                expected_clock = clock
 
         for turn in rec.get("turns") or []:
             if not isinstance(turn, dict):

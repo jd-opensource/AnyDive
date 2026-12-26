@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import tempfile
@@ -71,6 +72,71 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(eval_sum["episodes"], 4)
             self.assertEqual(len(load_jsonl_records(out_dir / "eval_0.jsonl")), 4)
 
+    async def test_failed_run_cannot_append_after_resume(self) -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+        drained_at_shutdown = []
+
+        class DelayedBackend(_FakeLiberoBackend):
+            async def rollout(self, env_args, history, action):
+                if action is not None and env_args["task_id"] == 1:
+                    await started.wait()
+                    raise RuntimeError("rollout failed")
+                if action is not None and env_args["task_id"] == 2:
+                    started.set()
+                    try:
+                        await release.wait()
+                    finally:
+                        finished.set()
+                return await super().rollout(env_args, history, action)
+
+        class TrackedEnv(LiberoBenchmarkEnv):
+            async def shutdown(self):
+                drained_at_shutdown.append(finished.is_set())
+                await super().shutdown()
+
+        episodes = [
+            EpisodeSpec(
+                benchmark="libero",
+                data_source="libero_spatial",
+                env_class="benchmarks.sim.libero.sim_env.LiberoSimEnv",
+                env_args={"suite": "libero_spatial", "task_id": i, "trial_id": 0},
+                index=i,
+            )
+            for i in range(3)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = AsyncEvalRunner(
+                env_factory=lambda: TrackedEnv(
+                    backend=DelayedBackend(succeed_on_step=1)
+                ),
+                agent=JsonPoseAgent(MockPolicyTransport()),
+                output_dir=tmp,
+                concurrency=2,
+            )
+            with self.assertRaisesRegex(RuntimeError, "rollout failed"):
+                await asyncio.wait_for(runner.run(episodes), timeout=5)
+            retry = AsyncEvalRunner(
+                env_factory=lambda: LiberoBenchmarkEnv(
+                    backend=_FakeLiberoBackend(succeed_on_step=1)
+                ),
+                agent=runner.agent,
+                output_dir=tmp,
+                resume=True,
+            )
+            summary = await retry.run(episodes)
+            release.set()
+            await asyncio.wait_for(finished.wait(), timeout=5)
+
+            self.assertEqual(summary["episodes"], len(episodes))
+            for filename in ("trajectories.jsonl", "eval_0.jsonl"):
+                rows = load_jsonl_records(Path(tmp) / filename)
+                self.assertCountEqual(
+                    [r["uid"] for r in rows], [ep.uid for ep in episodes]
+                )
+            self.assertEqual(drained_at_shutdown, [True, True])
+
     async def test_resume_after_interrupted_write(self) -> None:
         episodes = [
             EpisodeSpec(
@@ -137,7 +203,7 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rerun, [])
                 self.assertEqual(load_jsonl_records(export), results)
 
-    async def test_resume_rejects_model_change_before_repairing_files(self) -> None:
+    async def test_resume_checks_model_and_clock_before_repairing_files(self) -> None:
         episodes = [
             EpisodeSpec(
                 benchmark="libero",
@@ -149,10 +215,15 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
             for i in range(2)
         ]
         with tempfile.TemporaryDirectory() as tmp:
-            def runner(model: str, resume: bool) -> AsyncEvalRunner:
+            def runner(
+                model: str, resume: bool, clock: ClockMode = ClockMode.PAUSED
+            ) -> AsyncEvalRunner:
                 return AsyncEvalRunner(
                     env_factory=lambda: LiberoBenchmarkEnv(backend=_FakeLiberoBackend(succeed_on_step=1)),
-                    agent=JsonPoseAgent(MockPolicyTransport(name=model)),
+                    agent=JsonPoseAgent(
+                        MockPolicyTransport(name=model),
+                        config=AgentConfig(clock_mode=clock),
+                    ),
                     output_dir=tmp,
                     resume=resume,
                 )
@@ -167,6 +238,10 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
 
             with self.assertRaisesRegex(ValueError, "model mismatch"):
                 await runner("model-b", True).run(episodes)
+            self.assertEqual((traj.read_bytes(), export.read_bytes()), before)
+
+            with self.assertRaisesRegex(ValueError, "clock mode mismatch"):
+                await runner("model-a", True, ClockMode.VIRTUAL).run(episodes)
             self.assertEqual((traj.read_bytes(), export.read_bytes()), before)
 
             summary = await runner("model-a", True).run(episodes)
@@ -282,6 +357,18 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
         same = summarize_records([records[0], {"score": 0}, records[0]])
         self.assertEqual(same["episodes"], 3)
         self.assertEqual(same["run_tag"]["model"], "model-a")
+
+    def test_score_rejects_mixed_clock_modes(self) -> None:
+        paused = {"score": 1, "run_tag": {"clock_mode": "paused"}}
+        virtual = {"score": 0, "run_tag": {"clock_mode": "virtual"}}
+        legacy = {"score": 0, "run_tag": {"model": "model-a"}}
+        with self.assertRaisesRegex(ValueError, "clock mode mismatch at record 3"):
+            summarize_records([legacy, paused, virtual])
+        with self.assertRaisesRegex(ValueError, "clock mode mismatch at record 1"):
+            summarize_records([paused], run_tag={"clock_mode": "virtual"})
+        same = summarize_records([paused, legacy, paused])
+        self.assertEqual(same["episodes"], 3)
+        self.assertEqual(same["run_tag"]["clock_mode"], "paused")
 
     def test_score_matching_steps_and_legacy_records(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
