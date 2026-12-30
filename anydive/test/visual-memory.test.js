@@ -57,7 +57,7 @@ test("full display is decoded once and both historical sizes keep aspect ratio",
   assert.equal(env.compactFrame(view), undefined);
 });
 
-test("two tiers of five distinct past screens, oldest first, no current duplicate or cross-display leak", async () => {
+test("three recent and seven older distinct past screens, oldest first, no current duplicate or cross-display leak", async () => {
   const v = new VisualMemory({ compactFrame: pair });
   let parts;
   for (let i = 1; i <= 12; i++) {
@@ -70,8 +70,8 @@ test("two tiers of five distinct past screens, oldest first, no current duplicat
     "small-4",
     "small-5",
     "small-6",
-    "large-7",
-    "large-8",
+    "small-7",
+    "small-8",
     "large-9",
     "large-10",
     "large-11",
@@ -173,27 +173,36 @@ async function run(host, model, opts = {}) {
     if (!body.tools) {
       const input = api ? body.input : body.messages[1].content;
       if (!Array.isArray(input)) {
-        if (!JSON.parse(input).earlier) return message(api, "[]");
+        const data = JSON.parse(input);
+        if (data.batches) {
+          summaries.push(body);
+          return message(
+            api,
+            JSON.stringify({
+              first: data.first,
+              through: data.through,
+              summary: "earlier navigation, unverified",
+            }),
+          );
+        }
+        if (!data.earlier) return message(api, "[]");
         summaries.push(body);
         return message(api, '[{"id":1,"text":"小林"}]');
       }
       background.push({ body, signal: options.signal });
-      if (
-        opts.verify &&
-        (body.instructions ?? body.messages[0].content).includes(
-          "Read-only visual verifier",
-        )
-      )
-        return message(
-          api,
-          JSON.stringify({ status: "verified", note: "Visible result" }),
-        );
       if (opts.blocked) return opts.blocked.promise;
       return message(api, output);
     }
     foreground.push(body);
     const index = foreground.length;
     await tick();
+    if (opts.commands)
+      return message(
+        api,
+        "ok",
+        index <= opts.commands.length ? index : 0,
+        opts.commands[index - 1],
+      );
     if (opts.requests)
       return message(
         api,
@@ -215,7 +224,7 @@ async function run(host, model, opts = {}) {
       api,
       "ok",
       index < (opts.steps ?? 3) ? index : 0,
-      opts.verify ? "press return" : undefined,
+      opts.command,
     );
   };
   const wire = api
@@ -437,26 +446,28 @@ test("all Mac Pilot routes let the model investigate polite follow-ups or give a
       }),
     );
 });
-test("all Mac Pilot routes verify with the selected model, one fresh screenshot and no executable tools", async () => {
+test("Mac Pilot accepts a foreground completion after Return on every route, without a separate result check", async () => {
   for (const voice of [false, true])
     await Promise.all(
       variantsOfPilot().map(async ([host, model]) => {
-        const r = await run(host, model, { verify: true, steps: 2, voice });
-        const review = r.background.find(({ body }) =>
-          (body.instructions ?? body.messages[0].content).includes(
-            "Read-only visual verifier",
-          ),
-        )?.body;
-        assert(review, host + " " + model);
-        assert.equal(review.model, model);
-        assert.equal(review.tools, undefined);
-        assert.equal(review.previous_response_id, undefined);
-        assert(!review.stream);
-        assert.deepEqual(
-          extractImages((review.input ?? review.messages).at(-1).content),
-          ["full-2"],
-        );
+        const r = await run(host, model, {
+          command: "press return",
+          steps: 2,
+          voice,
+        });
         assert.equal(r.inputs.length, 1);
+        assert.equal(r.foreground.length, 2);
+        assert.equal(r.turns.at(-1).answer, "ok");
+        assert.equal(r.background.length, 1);
+        const { body } = r.background[0];
+        assert.match(
+          body.instructions ?? body.messages[0].content,
+          /Extract NEW facts/,
+        );
+        assert.equal(body.model, model);
+        assert.equal(body.tools, undefined);
+        assert.equal(body.previous_response_id, undefined);
+        assert(!body.stream);
       }),
     );
 });
@@ -525,8 +536,8 @@ test("facts survive original frame eviction and current detail always follows th
     "small-4",
     "small-5",
     "small-6",
-    "large-7",
-    "large-8",
+    "small-7",
+    "small-8",
     "large-9",
     "large-10",
     "large-11",
@@ -583,4 +594,44 @@ test("256K is a local context target independent of cumulative task spend", () =
   assert.equal(result.previousTurns.length, 30);
   assert(room < visualWindow);
   dialogue.clear();
+});
+
+test("Inkling checkpoints retain workspace versions and actual dispatched actions without replay or audit text", async () => {
+  const r = await run(...ink, {
+    enabled: false,
+    commands: [
+      'remember ["title","body1"]',
+      'remember ["title","body2"]',
+      "recall W1",
+      "press tab",
+      "recall 4",
+    ],
+  });
+  assert.equal(r.inputs.length, 1);
+  assert.equal(r.foreground.length, 6);
+  const h = checkpoint(r.foreground.at(-1)).trajectory;
+  assert.equal(h.recent.length, 1);
+  assert.equal(h.recent[0].frame, 4);
+  assert.equal(h.recent[0].nextFrame, 5);
+  assert.deepEqual(h.recent[0].actions, ["press"]);
+  assert.equal(h.recalledMaterial.text, "body1");
+  assert.equal(h.recalledMaterial.status, "superseded");
+  assert(r.images.at(-1).includes("full-4"));
+  assert.doesNotMatch(JSON.stringify(r.audit), /body1|body2/);
+});
+
+test("Inkling compacts complete older batches in the foreground loop with a separate tool-free request", async () => {
+  const batch = Array(12).fill("press tab").join("\n");
+  const r = await run(...ink, {
+    commands: [batch, batch, batch, batch, "observe"],
+  });
+  const h = checkpoint(r.foreground.at(-1)).trajectory;
+  assert.equal(r.summaries.length, 1);
+  assert.equal(r.summaries[0].tools, undefined);
+  assert.equal(r.summaries[0].model, ink[1]);
+  assert.equal(h.summaries[0].first, 1);
+  assert.equal(h.summaries[0].through, 12);
+  assert.equal(h.recent[0].firstAction, 13);
+  assert.equal(h.recent.length, 3);
+  assert.equal(h.version, 1);
 });

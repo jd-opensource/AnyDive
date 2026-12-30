@@ -8,7 +8,16 @@ const marks = ["box", "label", "highlight", "arrow", "line", "circle", "clear"];
 function sendsInput({ action }) {
   return (
     !marks.includes(action) &&
-    !["observe", "display", "inspect", "wait", "sleep"].includes(action)
+    ![
+      "observe",
+      "display",
+      "inspect",
+      "wait",
+      "sleep",
+      "recall",
+      "remember",
+      "done",
+    ].includes(action)
   );
 }
 function duration(distance, speed) {

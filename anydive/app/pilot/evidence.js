@@ -62,9 +62,6 @@ class Evidence {
     this.skipped = 0;
     this.emptyReads = 0;
     this.trail = [];
-    this.writes = 0;
-    this.submitted = false;
-    this.actions = 0;
   }
   enqueue(f) {
     // Preserve the FIFO independently of the ten-image foreground window.
@@ -144,10 +141,7 @@ class Evidence {
     if (!view || !feedback || !last?.operation || this.lastFrame === last.frame)
       return;
     this.lastFrame = last.frame;
-    this.actions++;
     const { operation } = last;
-    if (last.write) this.writes++;
-    if (last.submit) this.submitted = true;
     const trail = this.trail;
     if (trail.at(-1)?.revision !== this.revision) trail.length = 0;
     trail.push({ view, operation, revision: this.revision });
@@ -186,4 +180,4 @@ class Evidence {
     };
   }
 }
-module.exports = { Evidence, picture, additions, extract, clean };
+module.exports = { Evidence, picture, additions, extract };

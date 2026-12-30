@@ -79,8 +79,8 @@ async function showControlHistory(operation) {
       restore.disabled = !data.enabled || !data.durable;
       $("memoryInfo").textContent = join([
         word(
-          "空闲 90 秒后断开连接。看屏任务可携带最近 10 张历史截图，客户端上下文目标为 256K，实际受模型限制。开启智能记忆后，当前模型还会在任务中单独读取截图，回答后整理脱敏文本。截图可能包含隐私，多图和后台请求会增加用量。",
-          "Idle connections close after 90 seconds. Vision tasks can include up to 10 past screens within a 256K client target, subject to model limits. Working memory sends separate screenshots to this model during tasks and redacted text after replies. Screens may contain private information. Images and extra requests increase usage.",
+          "空闲 90 秒后断开连接。会话内存保留最近 30 个动作及截图，每轮最多附 10 张历史图。同一会话可回读此前任务的画面和材料。历史摘要目标 32K，单次上下文目标 256K，实际受模型限制。主模型自主判断任务是否完成。开启智能记忆后，后台还会读取截图并整理脱敏文本。截图可能包含隐私，多图和后台请求会增加用量。",
+          "Idle connections close after 90 seconds. Pilot keeps 30 recent actions and their screens in session memory. Earlier tasks’ material and screens can be recalled in the same session. Up to 10 past images per request. Targets are 32K for summaries and 256K overall, subject to model limits. The primary model decides when the task is complete. Working memory sends separate screenshots and redacted text for background processing. Screens may contain private information. Images and extra requests increase usage.",
         ),
         word(
           "恢复仅使用本机加密快照，不自动操作。",

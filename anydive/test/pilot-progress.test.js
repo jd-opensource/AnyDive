@@ -15,7 +15,6 @@ const gray = (n) => new Uint8Array(5760).fill(n * 9);
 const frame = (n) => ({ frame: n, source: "image-" + n });
 const sample = (id) => gray(Number(id.split("-").at(-1)));
 const reply = (x) => ({ text: JSON.stringify(x), tokens: 10 });
-const verified = { status: "verified", note: "Visible and complete." };
 const news = Array.from({ length: 10 }, (_, i) => ({
   frame: 1,
   text: "Title " + (i + 1),
@@ -211,22 +210,19 @@ test("capture while thinking keeps distinct frames only and ignores late pixels 
   assert(observer.changed);
   assert.deepEqual(seen, ["image-2", "image-3"]);
 });
-function setup(dialogue, commands, review = async () => reply(verified)) {
+function setup(dialogue, commands) {
   let n = 0;
   const inputs = [],
     calls = [],
     answers = [],
     errors = [],
-    reviews = [],
+    background = [],
     records = [];
   const wire = {
     close() {},
-    async summarize(model, instructions, input, signal) {
+    async summarize(model, instructions, input) {
       if (!Array.isArray(input)) return reply([]);
-      if (instructions.startsWith("Read-only")) {
-        reviews.push({ model, input, signal });
-        return review(signal);
-      }
+      background.push(instructions);
       const number = JSON.parse(input[1].text).frame;
       return reply(number === 1 ? news : []);
     },
@@ -295,7 +291,7 @@ function setup(dialogue, commands, review = async () => reply(verified)) {
       },
     },
   );
-  return { pilot, inputs, calls, answers, errors, reviews, records };
+  return { pilot, inputs, calls, answers, errors, background, records };
 }
 test("pause, reconnect, correction and recall retain the original goal and task evidence only in RAM", async () => {
   const d = new Conversation();
@@ -326,7 +322,7 @@ test("pause, reconnect, correction and recall retain the original goal and task 
   await aside.pilot.ask("现在进度怎么样？");
   assert.equal(aside.calls[0].meta.progress.items, 10);
   assert.deepEqual(aside.inputs, []);
-  assert.equal(aside.reviews.length, 0);
+  assert.equal(aside.background.length, 0);
   assert.equal(d.paused.updates.length, 1);
   assert.equal(d.paused.updates[0].text, "collect ten stories");
   aside.pilot.close();
@@ -346,99 +342,100 @@ test("pause, reconnect, correction and recall retain the original goal and task 
   assert(!c.calls[0].meta.pastVisualFacts);
   d.clear();
 });
-test("an uncertain write requires fresh visual verification and rejects a second submit", async () => {
+test("search Return and repeated clicks leave actions available to the primary model", async () => {
   const d = new Conversation();
-  const t = setup(
-    d,
-    ["press return", 'done "sent"', "press return"],
-    async () =>
-      reply({ status: "uncertain", note: "No visible delivery evidence" }),
-  );
-  await t.pilot.ask("deliver draft");
+  const t = setup(d, [
+    'hotkey cmd+l\ntype "query"\npress return',
+    "click 197,245",
+    "click 135,232",
+    "click 291,986",
+    "click 293,981",
+    "press tab",
+    'done "next pane"',
+  ]);
+  t.pilot.env.sample = () => gray(1);
+  await t.pilot.ask("find a record and open the next pane");
   assert.deepEqual(t.errors, []);
-  assert.deepEqual(t.inputs, ["press"]);
-  assert(t.calls[2].meta.checkOnly);
-  assert.equal(t.reviews.length, 1);
-  assert.match(t.answers[0], /Could not verify/);
-  d.clear();
-});
-test("a missing part triggers another visual decision, never an executable verifier plan", async () => {
-  const d = new Conversation();
-  const t = setup(
-    d,
-    ["hotkey cmd+s", 'done "all"', "scroll -500", 'done "partial"'],
-    async () =>
-      reply({
-        status: "missing",
-        note: "Only eight rows visible",
-        recall: [1],
-      }),
+  assert.match(t.calls[4].meta.progressWarning, /recurred/);
+  assert(t.calls.every((c) => !c.meta.checkOnly && !c.meta.review));
+  assert.deepEqual(t.inputs, [
+    "hotkey",
+    "type",
+    "press",
+    "click",
+    "click",
+    "click",
+    "click",
+    "press",
+  ]);
+  assert.deepEqual(t.answers, ["next pane"]);
+  assert(
+    t.background.every((prompt) => prompt.startsWith("Extract NEW facts")),
   );
-  await t.pilot.ask("complete report");
-  assert.deepEqual(t.errors, []);
-  assert.equal(t.calls[2].meta.review.status, "missing");
-  assert(t.calls[2].parts.some((p) => p.text && JSON.parse(p.text).recalled));
-  assert.equal(t.reviews[0].model, "selected");
-  assert.deepEqual(t.inputs, ["hotkey", "scroll"]);
-  d.clear();
-});
-test("a hung verifier yields synchronously to speech; stale reply cannot dispatch or commit", async () => {
-  const d = new Conversation(),
-    hold = Promise.withResolvers(),
-    started = Promise.withResolvers();
-  const t = setup(d, ["press return", 'done "sent"'], async (signal) => {
-    started.resolve(signal);
-    return hold.promise;
-  });
-  const pending = t.pilot.ask("send draft");
-  const timeout = setTimeout(
-    () => started.reject(Error("missing verifier")),
-    2000,
-  );
-  const signal = await started.promise;
-  clearTimeout(timeout);
-  t.pilot.candidate(0.8);
-  assert(signal.aborted);
-  t.pilot.pause();
-  await pending;
-  hold.resolve(reply({ status: "missing", note: "stale" }));
-  await tick();
-  assert.deepEqual(t.inputs, ["press"]);
-  assert.equal(t.answers.length, 0);
-  assert.equal(t.errors.length, 0);
+  assert(!t.records.some((e) => e.state === "rejected"));
   d.clear();
 });
 
-test("loop review in the running Pilot is followed by a fresh view and never executes its note", async () => {
+test("done after writing uses the model's answer directly, with no extra call or replay", async () => {
   const d = new Conversation();
-  const t = setup(
-    d,
-    [...Array(6).fill("hotkey cmd+tab"), 'done "observed"', 'done "report"'],
-    async () =>
-      reply({
-        status: "missing",
-        note: "Two pages keep alternating",
-        nextCheck: "Find remaining records",
-      }),
-  );
-  t.pilot.env.sample = (url) => gray((Number(url.split("-").at(-1)) % 2) + 1);
-  await t.pilot.ask("gather records");
+  const t = setup(d, [
+    "press return",
+    'done "outcome unclear"',
+    "press return",
+  ]);
+  await t.pilot.ask("deliver draft");
   assert.deepEqual(t.errors, []);
-  assert(
-    t.reviews.some((r) =>
-      JSON.parse(r.input[0].text).reason.includes("recurred"),
-    ),
-  );
-  const next = t.calls.find((c) => c.meta.review);
-  assert(next.meta.review.nextCheck === "Find remaining records");
-  assert.notEqual(
-    t.reviews[0].input.at(-1).image_url,
-    next.parts.at(-1).image_url,
-  );
-  assert.equal(t.inputs.length, 6);
-  assert.match(t.answers[0], /Could not verify/);
+  assert.equal(t.calls.length, 2);
+  assert.deepEqual(t.inputs, ["press"]);
+  assert.deepEqual(t.answers, ["outcome unclear"]);
+  assert.equal(t.calls[1].info.trajectory.recent[0].effect, "unverified");
+  assert.equal(t.background.length, 1);
+  assert.match(t.background[0], /^Extract NEW facts/);
   d.clear();
 });
+
+test("ordinary text can finish after a write while an extraction is still running", async () => {
+  const d = new Conversation();
+  const t = setup(d, [
+    "hotkey cmd+s",
+    () => ({
+      status: "completed",
+      output: [{ type: "message", content: [{ text: "Saved locally" }] }],
+    }),
+  ]);
+  const hold = Promise.withResolvers();
+  let signal;
+  t.pilot.wire.summarize = async (model, instructions, input, s) => {
+    if (!Array.isArray(input)) return reply([]);
+    signal = s;
+    return hold.promise;
+  };
+  await t.pilot.ask("save this");
+  assert(signal.aborted);
+  assert.deepEqual(t.answers, ["Saved locally"]);
+  assert.deepEqual(t.errors, []);
+  hold.resolve(reply(news));
+  await tick();
+  assert.equal(d.trajectory.workspace.length, 0);
+  d.clear();
+});
+
+test("repeated outcomes remain visible as hints through completion without verifier requests", async () => {
+  const d = new Conversation();
+  const t = setup(d, [...Array(6).fill("hotkey cmd+tab"), 'done "observed"']);
+  t.pilot.env.sample = (url) => gray((Number(url.split("-").at(-1)) % 2) + 1);
+  await t.pilot.ask("compare the two views");
+  assert.deepEqual(t.errors, []);
+  assert(t.calls.some((c) => c.meta.progressWarning?.includes("recurred")));
+  assert(
+    t.background.every((prompt) => prompt.startsWith("Extract NEW facts")),
+  );
+  assert.equal(t.inputs.length, 6);
+  assert.equal(t.calls.length, 7);
+  assert.deepEqual(t.answers, ["observed"]);
+  d.clear();
+});
+
 test("successive corrections survive another disconnect and repeated voice resume until cancellation", async () => {
   const d = new Conversation();
   const pause = (p) => {

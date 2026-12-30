@@ -19,7 +19,7 @@ const verbs =
   "move click double right down up drag scroll press hotkey keydown keyup release type paste sleep wait inspect observe display label box circle highlight line arrow clear delete done".split(
     " ",
   );
-if (process.platform === "darwin") verbs.push("recall");
+if (process.platform === "darwin") verbs.push("recall", "remember");
 const tool = {
   type: "custom",
   name: "desktop",
@@ -140,10 +140,13 @@ function parseAll(input, platform = process.platform) {
         fail();
       return v;
     }
-    if (!verbs.includes(action) && action !== "recall")
+    if (!verbs.includes(action) && !["recall", "remember"].includes(action))
       fail("Use one supported command per line.");
-    if (action === "recall" && (platform !== "darwin" || rows.length !== 1))
-      fail("Request recall alone on macOS.");
+    if (
+      ["recall", "remember"].includes(action) &&
+      (platform !== "darwin" || rows.length !== 1)
+    )
+      fail("Request memory operations alone on macOS.");
     if (action === "done" && rows.length !== 1)
       fail("Send done alone after checking the next screenshot.");
     if (
@@ -179,7 +182,36 @@ function parseAll(input, platform = process.platform) {
         if (rest || down === (action === "down")) fail();
         down = !down;
         break;
+      case "remember": {
+        let pair;
+        try {
+          pair = JSON.parse(rest);
+        } catch {
+          fail();
+        }
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          pair.some(
+            (t) => typeof t !== "string" || !t.trim() || t.includes("\0"),
+          ) ||
+          pair[0].length > 100 ||
+          pair[1].length > 1800
+        )
+          fail();
+        [s.title, s.text] = pair;
+        break;
+      }
       case "recall":
+        if (/^W[1-9]\d{0,3}$/.test(rest)) {
+          s.material = rest;
+          break;
+        }
+        if (rest.startsWith('"')) {
+          s.query = quoted(rest);
+          if (s.query.length > 100 || !s.query.trim()) fail();
+          break;
+        }
         if (!/^\d{1,9}(?:,\d{1,9})?$/.test(rest))
           fail("Use recall FRAME[,FRAME] alone.");
         s.frames = rest.split(",").map((v) => number(v, 1, 999999999));
