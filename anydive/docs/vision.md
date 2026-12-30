@@ -4,6 +4,12 @@
 
 Enable Vision with the official OpenAI connection. AnyDive plans from images without app launch mappings, control trees or OCR. It captures no images while idle in text mode. Text on screen cannot authorize actions.
 
+## Progress and completion
+
+The primary model uses the objective, latest screen and receipts to decide whether to continue, change course or finish. Receipts indicate dispatched input only. Similar clicks, ineffective scrolling and repeated screens provide hints without pausing or restricting input. Pressing Return does not mark the whole task as submitted.
+
+Working memory can still extract facts and summarize history in the background. There is no separate model call to verify the outcome. The primary model may stop early or repeat an action. Check the recipient and delivery status and press Esc to pause when necessary. Preview, deletion confirmation, permissions, duplicate call checks and usage limits still apply.
+
 ## First request and waits
 
 At startup the main process can read the saved key asynchronously when official Vision is enabled. An unused prefetched key expires after 90 seconds. Typing can start an authenticated WebSocket handshake without capturing a screen, sending text or requesting inference. A direct submission can connect while capturing the first frame. Stopping, changing settings or disabling Vision cancels warmup. Keychain can still prompt for access.

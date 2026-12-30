@@ -679,13 +679,9 @@ test("unchanged scroll batches get hints once per receipt and reset on movement,
   complete(2);
   assert.match(v.feedback(gray()).hint, /scrollable pane/);
   complete(3);
-  v.feedback(gray());
-  assert(v.reviewScroll);
-  assert(!v.scrollLoop(parse("move 400,600\nscroll -500")));
-  assert(!v.scrollLoop(parse("press pagedown")));
-  assert.equal(v.scrollLoop(parse("scroll 500")).pause, false);
+  assert.equal(v.feedback(gray()).stalledScrolls, 3);
   assert.equal(v.feedback(gray(30)).stalledScrolls, undefined);
-  assert(!v.reviewScroll);
+  assert.equal(v.stalledScrolls, 0);
   complete(4);
   assert.equal(v.feedback(gray()).stalledScrolls, 1);
   complete(5);
@@ -694,52 +690,54 @@ test("unchanged scroll batches get hints once per receipt and reset on movement,
   assert.equal(v.feedback(gray()).stalledScrolls, 1);
   v.correct("other page");
   assert.equal(v.feedback(gray()), undefined);
-  assert(!v.reviewScroll);
+  assert.equal(v.stalledScrolls, 0);
 });
 
-test("stalled scroll is held before a streamed prefix, then a targeted move and scroll can proceed", async () => {
+test("stalled scroll hints permit a streamed prefix exactly once and then a targeted move", async () => {
   const t = setup(
     "scroll -400",
     "scroll -600",
     "scroll 700",
     (stream) => {
       stream.feed("c4", "scroll -3000\n");
-      assert(!stream.started);
-      return batch(4, "scroll -3000");
+      assert(stream.started);
+      return batch(4, "scroll -3000\n");
     },
     "move 500,500 fast\nscroll -500",
     'done "read"',
   );
   await t.pilot.ask("read more");
   assert.deepEqual(t.errors, []);
-  assert.deepEqual(t.actions, [-400, -600, 700, -500]);
+  assert.deepEqual(t.actions, [-400, -600, 700, -3000, -500]);
   assert.equal(t.requests[3].meta.visualFeedback.stalledScrolls, 3);
-  assert.match(t.requests[4].info.history.at(-1).error, /Scroll skipped/);
+  assert.equal(t.requests[4].info.history.at(-1).completed, 1);
   assert(
     t.events.some(
-      (e) =>
-        e.state === "replan" &&
-        e.timing?.stalledScrolls === 3 &&
-        e.timing?.dispatch === "none",
+      (e) => e.state === "executed" && e.timing?.stalledScrolls === 3,
     ),
+  );
+  assert(
+    !t.events.some((e) => e.state === "replan" || e.state === "interrupted"),
   );
   assert.deepEqual(t.messages, ["read"]);
 });
 
-test("blind changes in scroll direction and magnitude cannot exhaust the task budget on a static page", async () => {
+test("the model may change direction and finish on a static page", async () => {
   const t = setup(
     "scroll -400",
     "scroll -600",
     "scroll 700",
     "scroll -800",
     "scroll -3000\nscroll -3000",
+    'done "boundary"',
   );
   await t.pilot.ask("read more");
   assert.deepEqual(t.errors, []);
-  assert.deepEqual(t.actions, [-400, -600, 700]);
-  assert.equal(t.requests.length, 5);
-  assert.match(t.messages[0], /Paused.*Scrolling/);
-  assert(t.pilot.pending);
+  assert.deepEqual(t.actions, [-400, -600, 700, -800, -3000, -3000]);
+  assert.equal(t.requests.length, 6);
+  assert.equal(t.requests.at(-1).meta.visualFeedback.stalledScrolls, 5);
+  assert.deepEqual(t.messages, ["boundary"]);
+  assert(!t.pilot.pending);
 });
 
 test("progressing pages allow repeated scrolling without a replan", async () => {
@@ -753,14 +751,18 @@ test("progressing pages allow repeated scrolling without a replan", async () => 
   assert.deepEqual(t.messages, ["read"]);
 });
 
-test("unchanged pages cannot loop forever by inserting a move before every wheel event", async () => {
-  const t = setup(...Array(7).fill("move 250,300 fast\nscroll -600"));
+test("unchanged pages allow deliberate move and scroll repetitions with feedback", async () => {
+  const t = setup(
+    ...Array(7).fill("move 250,300 fast\nscroll -600"),
+    'done "end"',
+  );
   await t.pilot.ask("read the list");
   assert.deepEqual(t.errors, []);
-  assert.equal(t.actions.length, 5);
-  assert.equal(t.requests.length, 7);
-  assert.match(t.messages[0], /Paused.*Scrolling/);
-  assert(t.pilot.pending);
+  assert.equal(t.actions.length, 7);
+  assert.equal(t.requests.length, 8);
+  assert.equal(t.requests.at(-1).meta.visualFeedback.stalledScrolls, 7);
+  assert.deepEqual(t.messages, ["end"]);
+  assert(!t.pilot.pending);
   t.pilot.close();
 });
 

@@ -1,10 +1,12 @@
-// Text only. A conversation belongs to the main process, never a socket.
+// Only sanitized text can persist. A conversation belongs to the main process, never a socket.
 // This module deliberately has no reference to a desktop executor.
 const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { clean } = require("../control-history");
 const { size, excerpt } = require("./memory");
 
+const { Trajectory, summaryBudget } = require("./trajectory");
+const { compact: compactActions } = require("./compaction");
 const refs = require("./references");
 const limit = 30;
 const summaryBatch = 12;
@@ -58,7 +60,10 @@ function fitTranscript(result, budget) {
   );
   for (const key of ["earlierExcerpts", "earlierNotes"]) {
     while (room < reserve && result[key]?.length) {
-      result[key] = result[key].slice(1);
+      result[key] =
+        key === "earlierNotes"
+          ? result[key].slice(0, -1)
+          : result[key].slice(1);
       room = budget - size(result);
     }
   }
@@ -174,6 +179,8 @@ class Conversation {
   }
   reset() {
     this.session = randomUUID();
+    this.frameSerial = 0;
+    this.#trajectory = new Trajectory();
     this.turns = [];
     this.pending = [];
     this.notes = [];
@@ -233,6 +240,7 @@ class Conversation {
     this.settings = options(settings);
     if (!this.settings.summarize) {
       this.cancelBackground();
+      this.trajectory.disable();
       this.pending = this.pending.slice(-summaryBatch);
       this.references = [];
       this.#evidence = undefined;
@@ -246,6 +254,10 @@ class Conversation {
   }
   // Never serialize pixels, task findings, or in-flight request objects.
   #evidence;
+  #trajectory;
+  get trajectory() {
+    return this.#trajectory;
+  }
   keepEvidence(id, data) {
     this.#evidence =
       id && data && this.settings.summarize ? { id, data } : undefined;
@@ -302,6 +314,7 @@ class Conversation {
           .map((s) => excerpt(safeText(s, key), 140)),
       }),
     });
+    this.trajectory.finish(turn.id, this.turns.at(-1));
     if (this.turns.length > limit) {
       this.pending.push(compact(this.turns.shift()));
       // Bursts of voice commands can preempt several successive batches.
@@ -400,13 +413,20 @@ class Conversation {
       report?.(kind, { status: "queued" });
     };
     const next = () => {
-      if (
-        !this.pending.length ||
-        !this.settings.summarize ||
-        this.active ||
-        this.turns.at(-1) !== turn
-      )
+      if (!this.settings.summarize || this.active || this.turns.at(-1) !== turn)
         return;
+      const t = this.trajectory;
+      if (t.pending.length && t.failures < 3 && t.retryAt <= Date.now()) {
+        queue("summary", 600, () =>
+          compactActions(this, wire, model, { report, next }),
+        );
+        return;
+      }
+      if (!this.pending.length) {
+        if (t.pending.length && t.failures < 3)
+          queue("summary", Math.max(600, t.retryAt - Date.now()), next);
+        return;
+      }
       const delay = Math.max(2500, this.lastAttempt + 30000 - this.now());
       queue("summary", delay, () => this.summarize(wire, model, report, next));
     };
@@ -463,7 +483,7 @@ class Conversation {
       : this.pending.slice(0, summaryBatch);
     const input = recent
       ? { previous: this.references, turns: rows }
-      : { earlier: this.notes, turns: rows };
+      : { earlier: this.notes.slice(0, 10), turns: rows };
     if (!recent) this.lastAttempt = this.now();
     let stats;
     try {
@@ -485,12 +505,24 @@ class Conversation {
       }
       const items = recent
         ? refs.parse(reply?.text, rows)
-        : notes(reply?.text, [...this.notes, ...rows]);
+        : notes(reply?.text, [...this.notes.slice(0, 10), ...rows]);
       if (recent) {
         this.references = items;
         this.referencesAt = turn.id;
       } else {
-        this.notes = items;
+        const updated = new Set(items.map((item) => item.id));
+        this.notes = [
+          ...items,
+          ...this.notes.filter((item) => !updated.has(item.id)),
+        ];
+        // Let either kind grow into unused space. Under pressure protect at
+        // least half the shared budget for action summaries if already used.
+        const reserve = Math.min(
+          summaryBudget / 2,
+          size(this.trajectory.summaries),
+        );
+        while (size(this.notes) > summaryBudget - reserve) this.notes.pop();
+        this.trajectory.trim(summaryBudget - size(this.notes));
         this.pending.splice(0, rows.length);
       }
       this.save();
@@ -509,8 +541,8 @@ class Conversation {
     return {
       ...this.settings,
       count: this.turns.length,
-      notes: this.notes.length,
-      queued: this.pending.length,
+      notes: this.notes.length + this.trajectory.summaries.length,
+      queued: this.pending.length + this.trajectory.pending.length,
       calls: this.calls + this.referenceCalls,
       referenceCalls: this.referenceCalls,
       references: this.references.length,
@@ -616,7 +648,7 @@ class Conversation {
       expires: this.last + this.ttl,
       serial: this.serial,
       turns: this.turns,
-      notes: this.notes,
+      notes: this.notes.slice(0, 10),
       referencesAt: this.referencesAt,
       references:
         this.referencesAt === this.turns.at(-1)?.id ? this.references : [],
