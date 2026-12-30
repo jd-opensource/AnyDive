@@ -3,10 +3,19 @@ import { display } from '/i18n.js';
 export function setupVoice({ button, caption, langSelect, useServerRealtime, onBrowserTranscript }) {
   let active = null;
 
+  function postSpeechHold(hold) {
+    fetch('/speech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hold }),
+    }).catch(() => {});
+  }
+
   function stop(message = 'Voice input off', literal = false) {
     const session = active;
     active = null;
     if (session) {
+      try { session.releaseHold?.(); } catch {}
       try { session.recognition?.stop(); } catch {}
       try { session.socket?.close(); } catch {}
       try { session.stream?.getTracks().forEach(tr => tr.stop()); } catch {}
@@ -77,9 +86,26 @@ export function setupVoice({ button, caption, langSelect, useServerRealtime, onB
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = langSelect.value || 'zh-CN';
+    let holdingSpeech = false;
+    const triggerHold = () => {
+      if (!holdingSpeech) {
+        holdingSpeech = true;
+        postSpeechHold(true);
+      }
+    };
+    const releaseHold = () => {
+      if (holdingSpeech) {
+        holdingSpeech = false;
+        postSpeechHold(false);
+      }
+    };
+    session.releaseHold = releaseHold;
 
     rec.onstart = () => {
       if (active === session) display(caption, 'Browser speech active · Speak to send or interrupt');
+    };
+    rec.onspeechstart = () => {
+      if (active === session) triggerHold();
     };
     rec.onresult = ev => {
       if (active !== session) return;
@@ -91,20 +117,26 @@ export function setupVoice({ button, caption, langSelect, useServerRealtime, onB
         else interim += res[0].transcript;
       }
       if (interim.trim()) {
+        triggerHold();
         display(caption, `… ${interim.trim()}`, true);
       }
       if (finalText.trim()) {
+        holdingSpeech = false;
         const clean = finalText.trim();
         display(caption, clean, true);
         onBrowserTranscript(clean);
+      } else if (!interim.trim()) {
+        releaseHold();
       }
     };
     rec.onerror = ev => {
       if (active !== session) return;
+      releaseHold();
       if (ev.error === 'no-speech' || ev.error === 'aborted') return;
       stop(`Voice error: ${ev.error}`, true);
     };
     rec.onend = () => {
+      releaseHold();
       if (active === session) {
         rec.lang = langSelect.value || 'zh-CN';
         try { rec.start(); } catch { stop('Voice input off'); }

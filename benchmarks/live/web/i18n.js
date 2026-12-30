@@ -85,7 +85,17 @@ const chinese = {
   'Voice connection closed. Restart voice input.': '语音连接已关闭，如需使用请重新开启。',
   'Voice session expired. Restart voice input.': '语音会话已超时，请重新开启。',
   'No speech detected. Still listening…': '未检测到有效语音，继续聆听中…',
-  'Transcription failed. Continuing the current task.': '语音转写失败，继续执行当前任务。'
+  'Transcription failed. Continuing the current task.': '语音转写失败，继续执行当前任务。',
+  'Paused · Resume or add instructions': '已暂停 · 发送「继续」或补充新指令',
+  'Paused · Answering question': '已暂停 · 正在回答提问',
+  'Paused · Say resume to continue': '已暂停 · 发送「继续」恢复原任务',
+  'Listening · Motion held': '正在聆听 · 动作已悬停',
+  'No active task to pause.': '当前没有正在执行的任务。',
+  'No task is paused.': '当前没有已暂停的任务。',
+  'Resumed task': '已恢复执行任务',
+  'Task cancelled': '任务已取消',
+  'Task cancelled.': '已取消当前任务。',
+  'Idle · No active task.': '空闲待命 · 当前无任务。'
 };
 
 const locale = document.querySelector('#locale');

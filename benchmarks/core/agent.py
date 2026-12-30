@@ -162,6 +162,7 @@ class JsonPoseAgent:
                     end_reason = EndReason.BUDGET
                     break
 
+                turn_effort = self.config.effort if self.config.effort != "default" else None
                 prepared = self.context_policy.prepare(messages, profile=self.profile)
                 model_result = await self.transport.generate(
                     prepared,
@@ -202,6 +203,7 @@ class JsonPoseAgent:
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error="response_token_budget_exceeded",
+                            effort=turn_effort,
                         )
                     )
                     end_reason = EndReason.BUDGET
@@ -245,6 +247,7 @@ class JsonPoseAgent:
                                         clock_advance_steps=clock_steps,
                                         response_text=model_result.text,
                                         reasoning_text=model_result.reasoning_text,
+                                        effort=turn_effort,
                                     )
                                 )
                                 break
@@ -281,6 +284,7 @@ class JsonPoseAgent:
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error=str(exc),
+                            effort=turn_effort,
                         )
                     )
                     break
@@ -303,6 +307,7 @@ class JsonPoseAgent:
                             response_text=model_result.text,
                             reasoning_text=model_result.reasoning_text,
                             error=str(exc),
+                            effort=turn_effort,
                         )
                     )
                     break
@@ -345,6 +350,7 @@ class JsonPoseAgent:
                         response_text=model_result.text,
                         reasoning_text=model_result.reasoning_text,
                         events_received=[e.to_dict() for e in next_events],
+                        effort=turn_effort,
                     )
                 )
 

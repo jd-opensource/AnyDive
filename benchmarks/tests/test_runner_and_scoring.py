@@ -491,6 +491,66 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
             await t_sync.close()
             await runner.cleanup()
 
+    def test_scoring_aggregates_reasoning_tokens_and_effort_tiers(self) -> None:
+        from benchmarks.core.scoring import format_summary_table
+
+        records = [
+            {
+                "step": 0,
+                "score": 1.0,
+                "data_source": "libero_spatial",
+                "num_turns": 3,
+                "turns": [
+                    {
+                        "think_wall_s": 0.4,
+                        "completion_tokens": 60,
+                        "reasoning_tokens": 0,
+                        "effort": "low",
+                    },
+                    {
+                        "think_wall_s": 1.8,
+                        "completion_tokens": 240,
+                        "reasoning_tokens": 180,
+                        "effort": "medium",
+                    },
+                    {
+                        "think_wall_s": 0.1,
+                        "completion_tokens": 0,
+                        "reasoning_tokens": 50,
+                        "effort": "xhigh",
+                        "cancelled": True,
+                    },
+                ],
+            }
+        ]
+        summary = summarize_records(records)
+        rt = summary["realtime_metrics"]
+        self.assertAlmostEqual(rt["mean_reasoning_tokens_per_turn"], 90.0)
+        self.assertAlmostEqual(rt["reasoning_token_share"], 180.0 / 300.0)
+        self.assertEqual(rt["effort_counts"], {"low": 1, "medium": 1})
+        table = format_summary_table(summary)
+        self.assertIn("Reasoning: mean_tok/turn=90.0 (60.0% of completion)", table)
+        self.assertIn("Effort tiers: low=1, medium=1", table)
+
+        zero_adaptive = summarize_records(
+            [
+                {
+                    "step": 0,
+                    "score": 1.0,
+                    "data_source": "libero_spatial",
+                    "num_turns": 2,
+                    "turns": [
+                        {"think_wall_s": 0.3, "completion_tokens": 50, "reasoning_tokens": 0, "effort": "low"},
+                        {"think_wall_s": 0.3, "completion_tokens": 50, "reasoning_tokens": 0, "effort": "low"},
+                    ],
+                }
+            ]
+        )
+        rt_zero = zero_adaptive["realtime_metrics"]
+        self.assertEqual(rt_zero["mean_reasoning_tokens_per_turn"], 0.0)
+        self.assertEqual(rt_zero["reasoning_token_share"], 0.0)
+        self.assertEqual(rt_zero["effort_counts"], {"low": 2})
+
 
 if __name__ == "__main__":
     unittest.main()

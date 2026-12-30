@@ -16,9 +16,11 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 from benchmarks.core.duplex_agent import (
+    AdaptiveEffortController,
     compensate_action_delta,
     is_fine_action,
     make_early_action_predicate,
+    query_forked_side_channel,
 )
 from benchmarks.core.model import (
     ContextPolicy,
@@ -45,6 +47,48 @@ from benchmarks.live.voice import RealtimeVoiceSession
 
 _WEB_DIR = Path(__file__).with_name("web")
 _CHINA_TZ = timezone(timedelta(hours=8))
+
+_PAUSE_CMD_RE = re.compile(r"^(停|暂停|停一下|等一下|先别动|pause|wait|hold on)$", re.IGNORECASE)
+_RESUME_CMD_RE = re.compile(r"^(继续|继续执行|接着做|resume|continue)$", re.IGNORECASE)
+_CANCEL_CMD_RE = re.compile(r"^(取消|取消任务|停止任务|cancel|cancel task)$", re.IGNORECASE)
+_STATUS_CMD_RE = re.compile(
+    r"^(进度怎么样|进度如何|现在到哪了|你在做什么|what are you doing|status)$",
+    re.IGNORECASE,
+)
+_IMPERATIVE_ACTION_RE = re.compile(
+    r"^(请|帮我|把|将|去|拿|抓|放|移|往|向|打开|关闭|拉开|推开|凑近|看看|查看|检查|你能帮|可以帮|"
+    r"please\b|can you\b|could you\b|pick\b|place\b|move\b|put\b|open\b|close\b|grasp\b|hover\b|reach\b|"
+    r"look\s+inside\b|check\s+inside\b|inspect\b|find\b)",
+    re.IGNORECASE,
+)
+_ACTION_CLAUSE_ZH_RE = re.compile(
+    r"(放到|放进|放在|拿到|拿起|抓起|移到|推到|拉出|拉开|推开|打开|关上|看看.*里|查看.*里|检查)"
+)
+_INTERROGATIVE_ZH_RE = re.compile(r"(什么|哪些|在哪|哪里|哪边|多少|多远|多高|为什么|怎么|吗|呢|[?？]$)")
+_READONLY_PREFIX_RE = re.compile(
+    r"^(为什么|现在是什么情况|你看到了什么|桌面上?有(什么|哪些)|桌子上?有(什么|哪些)|"
+    r"画面(里|上)?有(什么|哪些)|场景里?有(什么|哪些)|还要多久|"
+    r"what\s+(did you|is on|are on|do you see|objects)|where\s+(is|are)\b|why\b|"
+    r"how\s+(far|long|many)\b|is\s+the\b|are\s+there\b)",
+    re.IGNORECASE,
+)
+_READONLY_ZH_TAIL_RE = re.compile(
+    r"(在哪|在哪里|哪边|多远|多高|张开了吗|闭合了吗|抓到了吗)[?？]?$"
+)
+
+
+def _is_readonly_question(text: str, *, has_active_goal: bool = True) -> bool:
+    clean = text.strip()
+    if clean.lower().startswith("/ask "):
+        return True
+    if not has_active_goal:
+        return False
+    if _IMPERATIVE_ACTION_RE.search(clean):
+        return False
+    if _ACTION_CLAUSE_ZH_RE.search(clean):
+        return False
+    norm = clean.rstrip(".。!！?？,， ")
+    return bool(_READONLY_PREFIX_RE.search(norm) or _READONLY_ZH_TAIL_RE.search(clean))
 
 
 def _live_environment_prompt(raw_env_prompt: str) -> str:
@@ -173,6 +217,8 @@ class LiveConsoleConfig:
     voice_silence_ms: int = 450
     sampling: dict[str, Any] | None = None
     stable_system_prompt: bool = False
+    adaptive_effort: bool = False
+    initial_effort: str = "low"
 
 
 @dataclass(eq=False)
@@ -186,6 +232,7 @@ class _LivePipe:
     sent: bool = False
     stopping: bool = False
     task: asyncio.Task[None] | None = None
+    effort: str = "default"
 
 
 class LiveConsoleServer:
@@ -232,6 +279,9 @@ class LiveConsoleServer:
         self.cleared_at: int = 0
         self.goal: str = ""
         self.goal_active: bool = False
+        self.paused: bool = False
+        self._speech_held: bool = False
+        self.side_channel_queries: int = 0
         self.scene_task: str = ""
         self.status: str = "Starting simulation…"
         self.latest_action_text: str = "No action yet"
@@ -271,6 +321,10 @@ class LiveConsoleServer:
         ] = asyncio.Queue()
 
         self._active_action_is_fine: bool = False
+        self._effort_ctrl = AdaptiveEffortController(
+            initial=self.config.initial_effort,
+            enabled=self.config.adaptive_effort,
+        )
         self._last_plan_wall: float = 0.0
         self._last_dispatch_wall: float = 0.0
 
@@ -361,6 +415,7 @@ class LiveConsoleServer:
 
         user_msg = self._build_video_user_message(pkt)
         req_messages = list(self._messages) + [user_msg]
+        effort_snap = self._effort_ctrl.current if self.config.adaptive_effort else "default"
         pipe = _LivePipe(
             req_id=req_id,
             rev=self.rev,
@@ -368,6 +423,7 @@ class LiveConsoleServer:
             user_msg=user_msg,
             t_wall_start=time.monotonic(),
             moving_at_start=moving,
+            effort=effort_snap,
         )
         self._pipes.add(pipe)
         self.requests_for_goal += 1
@@ -391,6 +447,7 @@ class LiveConsoleServer:
                         prepared,
                         profile=self.profile,
                         sampling=self.config.sampling,
+                        effort=pipe.effort,
                         on_transport=_on_transport,
                         early_stop_predicate=self._early_pred,
                     )
@@ -404,12 +461,174 @@ class LiveConsoleServer:
 
         pipe.task = asyncio.create_task(_run_pipe())
 
+    async def pause_motion(
+        self,
+        *,
+        reason: str = "Paused · Resume or add instructions",
+        speech_hold: bool = False,
+    ) -> int:
+        had_running = (
+            self.goal_active
+            or self._has_current_pipe()
+            or (self.latest_pkt is not None and self.latest_pkt.action_phase == "executing")
+        )
+        self.rev += 1
+        self.goal_active = False
+        self.paused = bool(self.goal)
+        self._speech_held = bool(speech_hold and self.goal)
+        self._active_action_is_fine = False
+        self._prune_pipes()
+        self.status = reason if self.goal else "No active task to pause."
+        if had_running or self.goal:
+            self._record("system", self.status, interruption=had_running)
+
+        async with self._env_lock:
+            try:
+                await self.env.preempt_action()
+            except Exception:
+                pass
+        return self.rev
+
+    async def resume_motion(self, *, quiet_if_not_held: bool = False) -> int:
+        if not self.goal:
+            if not quiet_if_not_held:
+                self.status = "No task is paused."
+                self._record("system", self.status)
+            return self.rev
+        self.rev += 1
+        self.paused = False
+        self._speech_held = False
+        self.goal_active = True
+        if self.requests_for_goal >= self.config.max_requests_per_goal:
+            self.requests_for_goal = 0
+        self.zero_hold_streak = 0
+        self.status = "Resumed task"
+        self._record("system", f"Resumed task: {self.goal}")
+        self._plan_trigger.set()
+        return self.rev
+
+    async def cancel_goal(self) -> int:
+        self.rev += 1
+        self.goal = ""
+        self.goal_active = False
+        self.paused = False
+        self._speech_held = False
+        self._active_action_is_fine = False
+        self._pending_notes.clear()
+        self._prune_pipes()
+        self.status = "Task cancelled"
+        self._record("system", "Task cancelled.", interruption=True)
+
+        async with self._env_lock:
+            try:
+                await self.env.preempt_action()
+            except Exception:
+                pass
+        return self.rev
+
+    async def on_speech_started(self) -> int:
+        if self.goal_active or self._has_current_pipe():
+            return await self.pause_motion(
+                reason="Listening · Motion held",
+                speech_hold=True,
+            )
+        return self.rev
+
+    async def on_speech_aborted(self) -> int:
+        if self._speech_held and self.goal:
+            return await self.resume_motion(quiet_if_not_held=True)
+        self._speech_held = False
+        return self.rev
+
+    async def ask_readonly(self, question: str, *, source: str = "text") -> dict[str, Any]:
+        _ = source
+        raw = question.strip()
+        clean = raw[5:].strip() if raw.lower().startswith("/ask ") else raw
+        if not clean:
+            return {"ok": False, "rev": self.rev, "answer": ""}
+        if self._resetting or self.latest_pkt is None:
+            raise web.HTTPServiceUnavailable(text="Simulation warming up")
+
+        if self.goal_active or self._has_current_pipe():
+            await self.pause_motion(reason="Paused · Answering question")
+
+        ask_rev = self.rev
+        self._record("user", clean, rev=ask_rev)
+        pkt = self.latest_pkt
+        recent = self._ring.recent(self.config.video_frames_per_turn) or [pkt]
+        base_messages = list(self._messages)
+        side_effort = "low" if self.config.adaptive_effort else "default"
+        try:
+            answer, res = await query_forked_side_channel(
+                messages=base_messages,
+                latest_pkt=pkt,
+                recent_pkts=recent,
+                question=clean,
+                transport=self.transport,
+                profile=self.profile,
+                context_policy=self.context_policy,
+                active_goal=self.goal,
+                sampling=self.config.sampling,
+                effort=side_effort,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if self.rev == ask_rev and not self._resetting and not self._stop_event.is_set():
+                err_msg = f"Model error: {exc}"
+                self.status = err_msg
+                self._record("error", err_msg, rev=ask_rev)
+            return {"ok": False, "rev": self.rev, "answer": "", "error": str(exc)}
+
+        # Drop stale side-channel replies if /clear, /reset, or a new instruction arrived mid-query.
+        if self.rev != ask_rev or self._resetting or self._stop_event.is_set():
+            return {"ok": False, "rev": self.rev, "answer": "", "stale": True}
+
+        self.side_channel_queries += 1
+        self._record("model", answer, rev=ask_rev)
+        self.status = "Paused · Say resume to continue" if self.paused else "Ready"
+        return {
+            "ok": True,
+            "rev": self.rev,
+            "answer": answer,
+            "paused": self.paused,
+            "goal": self.goal,
+            "prompt_tokens": res.prompt_tokens,
+            "cached_tokens": res.cached_tokens,
+            "ttft_s": res.ttft_s,
+        }
+
     async def instruct(self, text: str, *, source: str = "text") -> int:
         clean = text.strip()
+        self._speech_held = False
         if not clean:
             await self.stop_motion()
             return self.rev
         if self._resetting:
+            return self.rev
+
+        norm_cmd = clean.lower().rstrip(".。!！?？,， ")
+        if _PAUSE_CMD_RE.match(norm_cmd):
+            self._record("user", clean)
+            return await self.pause_motion()
+        if _RESUME_CMD_RE.match(norm_cmd):
+            self._record("user", clean)
+            return await self.resume_motion()
+        if _CANCEL_CMD_RE.match(norm_cmd):
+            self._record("user", clean)
+            return await self.cancel_goal()
+        if _STATUS_CMD_RE.match(norm_cmd):
+            self._record("user", clean)
+            if self.goal:
+                state_label = "Paused" if (self.paused or not self.goal_active) else "Running"
+                msg = f"{state_label} · Actions completed {self.actions_dispatched} · Goal: {self.goal}"
+            else:
+                msg = "Idle · No active task."
+            self.status = msg
+            self._record("system", msg)
+            return self.rev
+        if _is_readonly_question(clean, has_active_goal=bool(self.goal)):
+            await self.ask_readonly(clean, source=source)
             return self.rev
 
         was_busy = self.goal_active or self._has_current_pipe() or (
@@ -425,6 +644,7 @@ class LiveConsoleServer:
         self.rev += 1
         self.goal = clean
         self.goal_active = True
+        self.paused = False
         self.requests_for_goal = 0
         self.motion_requests = 0
         self.zero_hold_streak = 0
@@ -433,6 +653,8 @@ class LiveConsoleServer:
 
         had_system = bool(self._messages and self._messages[0].get("role") == "system")
         self._rebuild_system_message(clean)
+        if had_system:
+            self._effort_ctrl.on_event("instruction_update")
         if (self.config.stable_system_prompt and had_system) or len(self._messages) > 1:
             self._pending_notes[:] = [
                 n for n in self._pending_notes if not n.startswith("INSTRUCTION UPDATED")
@@ -457,6 +679,8 @@ class LiveConsoleServer:
         had_goal = self.goal_active or bool(self.goal)
         self.rev += 1
         self.goal_active = False
+        self.paused = False
+        self._speech_held = False
         self._active_action_is_fine = False
         self._prune_pipes()
         if had_goal:
@@ -478,6 +702,9 @@ class LiveConsoleServer:
         self.cleared_at = self.rev
         self.goal = ""
         self.goal_active = False
+        self.paused = False
+        self._speech_held = False
+        self.side_channel_queries = 0
         self._active_action_is_fine = False
         self.requests_for_goal = 0
         self.motion_requests = 0
@@ -489,6 +716,7 @@ class LiveConsoleServer:
         self.latest_result_text = "No result yet"
         self._messages.clear()
         self._pending_notes.clear()
+        self._effort_ctrl.reset()
         self.history.clear()
         self._prune_pipes()
         self.status = "Ready"
@@ -515,6 +743,8 @@ class LiveConsoleServer:
         self.rev += 1
         self.goal = ""
         self.goal_active = False
+        self.paused = False
+        self._speech_held = False
         self._active_action_is_fine = False
         self._prune_pipes()
         self.status = "Resetting scene…"
@@ -544,18 +774,18 @@ class LiveConsoleServer:
         await self._publish_packet(pkt)
         self.status = "Ready"
 
-    async def _publish_packet(self, pkt: VideoFramePacket) -> tuple[bool, bool]:
+    async def _publish_packet(self, pkt: VideoFramePacket) -> tuple[bool, bool, float]:
         self.latest_pkt = pkt
         self._ring.push(pkt)
         self.sim_time_s = pkt.t_sim
         self.total_steps = pkt.total_steps
-        admit, should_interrupt, _ = self._gate.evaluate(pkt)
+        admit, should_interrupt, diff = self._gate.evaluate(pkt)
         jpeg = await asyncio.to_thread(compose_live_grid_jpeg, self.config.benchmark, pkt.frames)
         async with self._frame_cond:
             self.frame_jpeg = jpeg
             self.frame_seq += 1
             self._frame_cond.notify_all()
-        return admit, should_interrupt
+        return admit, should_interrupt, diff
 
     async def _env_stream_loop(self) -> None:
         try:
@@ -571,6 +801,7 @@ class LiveConsoleServer:
                             self.episode_index = self._reset_target_index
                         self._messages.clear()
                         self._pending_notes.clear()
+                        self._effort_ctrl.reset()
                         self.latest_action_text = "No action yet"
                         self.latest_axes = []
                         self.latest_result_text = "No result yet"
@@ -586,7 +817,7 @@ class LiveConsoleServer:
 
                 async with self._env_lock:
                     pkt = await self.env.tick_frame()
-                admit, should_interrupt = await self._publish_packet(pkt)
+                admit, should_interrupt, diff = await self._publish_packet(pkt)
 
                 newly_reached = bool(pkt.extra.get("goal_reached")) or pkt.reward > 0.0
                 if newly_reached and not self.goal_reached:
@@ -618,6 +849,7 @@ class LiveConsoleServer:
                         and pkt.action_phase == "idle"
                         and self._has_current_pipe()
                     ):
+                        self._effort_ctrl.on_event("scene_change")
                         self.rev += 1
                         self._prune_pipes()
                         self._record("system", "Scene shifted unexpectedly — reassessing…")
@@ -625,6 +857,8 @@ class LiveConsoleServer:
                     elif pkt.action_phase in ("idle", "reached", "stopped", "preempted"):
                         self._active_action_is_fine = False
                         if not self._has_current_pipe():
+                            if pkt.action_phase != "idle":
+                                self._effort_ctrl.on_outcome(pkt.action_phase, diff)
                             self._plan_trigger.set()
                     elif (
                         pkt.action_phase == "executing"
@@ -635,6 +869,7 @@ class LiveConsoleServer:
                         >= self.config.min_replan_interval_s
                     ):
                         if not (self.config.fine_motion_guard and self._active_action_is_fine):
+                            self._effort_ctrl.on_outcome(pkt.action_phase, diff)
                             self._plan_trigger.set()
 
                 elapsed = time.monotonic() - t0
@@ -709,9 +944,14 @@ class LiveConsoleServer:
 
     async def _commit_model_result(self, pipe: _LivePipe, model_res: ModelTurnResult) -> None:
         t_ready = time.monotonic()
+        parse_source = (
+            model_res.text
+            if model_res.text.strip()
+            else model_res.reasoning_text
+        )
         try:
             raw_action = JsonBlockProtocol.extract_action(
-                model_res.text,
+                parse_source,
                 self.env.spec.action_schema,
                 think_end=self.profile.think_end,
             )
@@ -724,7 +964,10 @@ class LiveConsoleServer:
         # Clear pending notes only once a reply commits so cancelled requests do not drop interrupts.
         self._pending_notes.clear()
         self._messages.append(pipe.user_msg)
-        self._messages.append({"role": "assistant", "content": model_res.text})
+        assistant_msg: dict[str, Any] = {"role": "assistant", "content": model_res.text}
+        if model_res.reasoning_text:
+            assistant_msg["reasoning_content"] = model_res.reasoning_text
+        self._messages.append(assistant_msg)
 
         exec_action = copy.deepcopy(raw_action)
         compensated = False
@@ -758,6 +1001,7 @@ class LiveConsoleServer:
             fine_distance_cm=self.config.fine_distance_cm,
             fine_angle_rad=self.config.fine_angle_rad,
         )
+        self._effort_ctrl.on_action(is_fine=self._active_action_is_fine)
 
         t_disp0 = time.monotonic()
         async with self._env_lock:
@@ -819,6 +1063,8 @@ class LiveConsoleServer:
             "mode": mode,
             "goal": self.goal,
             "goal_active": self.goal_active,
+            "paused": self.paused,
+            "side_channel_queries": self.side_channel_queries,
             "scene_task": self.scene_task,
             "goal_reached": self.goal_reached,
             "episode_index": self.episode_index,
@@ -930,6 +1176,27 @@ class LiveConsoleServer:
             rev = await self.instruct(text, source=source)
             return web.json_response({"ok": True, "rev": rev}, headers=headers)
 
+        if path == "/ask":
+            try:
+                body = await request.json()
+                text = body.get("text", "")
+                source = str(body.get("source", "text"))
+                if not isinstance(text, str):
+                    raise ValueError
+            except Exception as exc:
+                raise web.HTTPBadRequest(text="Invalid JSON ask payload") from exc
+            result = await self.ask_readonly(text, source=source)
+            return web.json_response(result, headers=headers)
+
+        if path == "/speech":
+            try:
+                body = await request.json()
+                hold = bool(body.get("hold", True))
+            except Exception as exc:
+                raise web.HTTPBadRequest(text="Invalid JSON speech payload") from exc
+            rev = await (self.on_speech_started() if hold else self.on_speech_aborted())
+            return web.json_response({"ok": True, "rev": rev, "paused": self.paused}, headers=headers)
+
         if path == "/stop":
             rev = await self.stop_motion(close_voice=True)
             return web.json_response({"ok": True, "rev": rev}, headers=headers)
@@ -957,7 +1224,7 @@ class LiveConsoleServer:
         app = web.Application()
         for route in ("/", "/i18n.js", "/voice.js", "/pcm.js", "/state", "/eye", "/frames", "/voice"):
             app.router.add_get(route, self.handle_http)
-        for route in ("/instruction", "/stop", "/clear", "/reset"):
+        for route in ("/instruction", "/ask", "/speech", "/stop", "/clear", "/reset"):
             app.router.add_post(route, self.handle_http)
 
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=3.0)

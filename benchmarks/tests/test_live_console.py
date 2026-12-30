@@ -9,7 +9,7 @@ from typing import Any, Callable
 import aiohttp
 from PIL import Image
 
-from benchmarks.core.model import ModelProfile, ModelTransport, ModelTurnResult
+from benchmarks.core.model import MockPolicyTransport, ModelProfile, ModelTransport, ModelTurnResult
 from benchmarks.core.schema import (
     ActionStatus,
     CameraFrame,
@@ -385,6 +385,374 @@ class LiveConsoleTests(unittest.TestCase):
             self.assertGreaterEqual(len(seen_sys), 2)
             self.assertEqual(len(set(seen_sys)), 1)
             self.assertIn("Move to basket instead", seen_users[-1])
+
+        asyncio.run(_scenario())
+
+    def test_live_console_config_positional_compatibility_and_cli_flag(self) -> None:
+        cfg = LiveConsoleConfig("libero", "127.0.0.1", 8772, 2.5, 2, 5)
+        self.assertEqual((cfg.benchmark, cfg.port, cfg.image_turns), ("libero", 8772, 5))
+        self.assertFalse(cfg.adaptive_effort)
+        args = build_parser().parse_args(["live", "--benchmark", "libero", "--adaptive-effort", "--mock"])
+        self.assertTrue(args.adaptive_effort)
+
+    def test_live_console_adaptive_effort_across_fine_coarse_interrupt_and_clear(self) -> None:
+        async def _scenario() -> None:
+            env = _FakeLiveStreamingEnv()
+            efforts: list[str | None] = []
+            # Turn 0: fine gripper move (escalates next turn to medium).
+            # Turn 1: coarse +8cm move (relaxes subsequent turn back to low).
+            # Turn 2+: coarse +6cm move.
+            scripted = [
+                '{"arm": {"x": 0.5, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}, "gripper": {"width": -2.0}}',
+                '{"arm": {"x": 8.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}, "gripper": {"width": 0.0}}',
+                '{"arm": {"x": 6.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}, "gripper": {"width": 0.0}}',
+            ]
+
+            class _EffortTransport(ModelTransport):
+                @property
+                def model_name(self) -> str:
+                    return "effort-model"
+
+                async def generate(
+                    self,
+                    messages: list[dict[str, Any]],
+                    *,
+                    profile: ModelProfile,
+                    sampling: dict[str, Any] | None = None,
+                    effort: str | None = None,
+                    on_transport: Callable[[str], None] | None = None,
+                    early_stop_predicate: Callable[[str], bool] | None = None,
+                ) -> ModelTurnResult:
+                    _ = (messages, profile, sampling, early_stop_predicate)
+                    if on_transport is not None:
+                        on_transport("uploaded")
+                    idx = len(efforts)
+                    efforts.append(effort)
+                    payload = scripted[idx] if idx < len(scripted) else scripted[-1]
+                    if on_transport is not None:
+                        on_transport("released")
+                    return ModelTurnResult(text=f"```json\n{payload}\n```", finish_reason="stop", wall_time_s=0.01)
+
+            episodes = [
+                EpisodeSpec(
+                    benchmark="libero",
+                    data_source="libero_object",
+                    env_class=LIBERO_SPEC.env_class,
+                    env_args={"suite": "libero_object", "task_id": 0, "trial_id": 0},
+                ),
+            ]
+            server = LiveConsoleServer(
+                env=env,
+                episodes=episodes,
+                transport=_EffortTransport(),
+                profile="qwen3_vl",
+                config=LiveConsoleConfig(
+                    benchmark="libero",
+                    host="127.0.0.1",
+                    port=0,
+                    stream_hz=20.0,
+                    replan_during_motion=False,
+                    adaptive_effort=True,
+                    initial_effort="low",
+                ),
+            )
+            await server.start()
+            base = f"http://127.0.0.1:{server.port}"
+            headers = {"Origin": base, "Content-Type": "application/json"}
+            try:
+                async with aiohttp.ClientSession() as client:
+                    for _ in range(30):
+                        async with client.get(base + "/state") as r:
+                            if (await r.json())["frame_seq"] >= 1:
+                                break
+                        await asyncio.sleep(0.02)
+
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "Grasp bowl"}))
+                    for _ in range(60):
+                        if len(efforts) >= 3:
+                            break
+                        await asyncio.sleep(0.03)
+
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "Switch to plate"}))
+                    before_clear_count = len(efforts)
+                    for _ in range(40):
+                        if len(efforts) > before_clear_count:
+                            break
+                        await asyncio.sleep(0.03)
+
+                    await client.post(base + "/clear", headers=headers, data=b"{}")
+            finally:
+                await server.close()
+
+            # Turn 0 starts at initial low; Turn 1 runs at medium after fine grasp; Turn 2 relaxes back to low.
+            self.assertGreaterEqual(len(efforts), 4)
+            self.assertEqual(efforts[0], "low")
+            self.assertEqual(efforts[1], "medium")
+            self.assertEqual(efforts[2], "low")
+            # Mid-task instruction update escalates back to medium, and /clear resets controller to low.
+            self.assertEqual(efforts[before_clear_count], "medium")
+            self.assertEqual(server._effort_ctrl.current, "low")
+
+        asyncio.run(_scenario())
+
+    def test_live_console_duplex_pause_resume_forked_qa_and_speech_hold(self) -> None:
+        from benchmarks.live.server import _is_readonly_question
+        from benchmarks.live.voice import RealtimeVoiceSession
+
+        self.assertFalse(_is_readonly_question("桌面上的黑碗放到白盘子里"))
+        self.assertFalse(_is_readonly_question("桌子左边的杯子拿起来"))
+        self.assertFalse(_is_readonly_question("拉开抽屉看看里面有什么"))
+        self.assertFalse(_is_readonly_question("桌面上有哪些东西？", has_active_goal=False))
+        self.assertTrue(_is_readonly_question("/ask 桌面上有哪些东西？", has_active_goal=False))
+        self.assertTrue(_is_readonly_question("桌面上有哪些东西？", has_active_goal=True))
+        self.assertTrue(_is_readonly_question("夹爪现在张开了吗？", has_active_goal=True))
+
+        async def _scenario() -> None:
+            env = _FakeLiveStreamingEnv()
+            qa_prefixes: list[str] = []
+            payload = '{"arm": {"x": 6.0, "y": 0.0, "z": 0.0, "roll": 0, "pitch": 0, "yaw": 0}, "gripper": {"width": 0}}'
+
+            def _respond(messages: list[dict[str, Any]], _idx: int) -> ModelTurnResult:
+                last_txt = str(messages[-1]["content"][0]["text"])
+                if "READ-ONLY SIDE-CHANNEL QUERY" in last_txt:
+                    qa_prefixes.append(str(messages[0]["content"]))
+                    return ModelTurnResult(
+                        text="<think>observe</think>桌面上有一个黑碗和一个盘子，夹爪处于张开状态。",
+                        prompt_tokens=900,
+                        cached_tokens=820,
+                        completion_tokens=20,
+                        wall_time_s=0.01,
+                        ttft_s=0.005,
+                    )
+                return ModelTurnResult(
+                    text=f"```json\n{payload}\n```",
+                    prompt_tokens=850,
+                    cached_tokens=700,
+                    completion_tokens=30,
+                    wall_time_s=0.02,
+                )
+
+            episodes = [
+                EpisodeSpec(
+                    benchmark="libero",
+                    data_source="libero_object",
+                    env_class=LIBERO_SPEC.env_class,
+                    env_args={"suite": "libero_object", "task_id": 0, "trial_id": 0},
+                ),
+            ]
+            server = LiveConsoleServer(
+                env=env,
+                episodes=episodes,
+                transport=MockPolicyTransport(responder=_respond, simulated_delay_s=0.02),
+                profile="qwen3_vl",
+                config=LiveConsoleConfig(
+                    benchmark="libero",
+                    host="127.0.0.1",
+                    port=0,
+                    stream_hz=20.0,
+                    replan_during_motion=False,
+                    stable_system_prompt=True,
+                    adaptive_effort=True,
+                    initial_effort="low",
+                ),
+            )
+            await server.start()
+            base = f"http://127.0.0.1:{server.port}"
+            headers = {"Origin": base, "Content-Type": "application/json"}
+            try:
+                async with aiohttp.ClientSession() as client:
+                    for _ in range(30):
+                        async with client.get(base + "/state") as r:
+                            if (await r.json())["frame_seq"] >= 1:
+                                break
+                        await asyncio.sleep(0.02)
+
+                    await client.post(
+                        base + "/instruction",
+                        headers=headers,
+                        data=json.dumps({"text": "把黑碗放到盘子上"}),
+                    )
+                    for _ in range(40):
+                        if server.actions_dispatched >= 1:
+                            break
+                        await asyncio.sleep(0.02)
+                    msgs_len_before_qa = len(server._messages)
+                    sys_prompt_before = str(server._messages[0]["content"])
+
+                    # Pause holds motion while keeping the goal intact.
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "暂停"}))
+                    st_paused = await (await client.get(base + "/state")).json()
+                    self.assertTrue(st_paused["paused"])
+                    self.assertFalse(st_paused["goal_active"])
+                    self.assertEqual(st_paused["goal"], "把黑碗放到盘子上")
+
+                    # Status reports progress without overwriting goal.
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "进度如何"}))
+                    st_status = await (await client.get(base + "/state")).json()
+                    self.assertEqual(st_status["goal"], "把黑碗放到盘子上")
+                    self.assertIn("Actions completed", st_status["status"])
+
+                    # Read-only visual questions (both via /instruction and /ask) reuse prefix without mutating _messages.
+                    await client.post(
+                        base + "/instruction",
+                        headers=headers,
+                        data=json.dumps({"text": "桌面上有哪些东西？"}),
+                    )
+                    async with client.post(
+                        base + "/ask",
+                        headers=headers,
+                        data=json.dumps({"text": "夹爪现在张开了吗？"}),
+                    ) as r_ask:
+                        ask_body = await r_ask.json()
+                    self.assertTrue(ask_body["ok"])
+                    self.assertIn("黑碗", ask_body["answer"])
+                    self.assertEqual(ask_body["cached_tokens"], 820)
+                    self.assertEqual(len(server._messages), msgs_len_before_qa)
+                    self.assertEqual(qa_prefixes, [sys_prompt_before, sys_prompt_before])
+
+                    # Resume restores active execution on the original goal without false idle stall escalation.
+                    await asyncio.sleep(0.15)
+                    dispatched_before_resume = server.actions_dispatched
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "继续"}))
+                    self.assertEqual(server._effort_ctrl.current, "low")
+                    for _ in range(40):
+                        if server.actions_dispatched > dispatched_before_resume:
+                            break
+                        await asyncio.sleep(0.02)
+                    self.assertGreater(server.actions_dispatched, dispatched_before_resume)
+
+                    # Speech-onset hold pauses motion immediately and auto-resumes if transcription fails.
+                    class _DummyBrowserWS:
+                        closed = False
+                        sent: list[dict[str, Any]] = []
+
+                        async def send_json(self, payload: dict[str, Any]) -> None:
+                            self.sent.append(payload)
+
+                    voice = RealtimeVoiceSession(
+                        server,
+                        _DummyBrowserWS(),  # type: ignore[arg-type]
+                        base_url="http://127.0.0.1:1/v1",
+                        api_key="k",
+                    )
+                    await voice._handle_upstream_event(
+                        {"type": "input_audio_buffer.speech_started", "item_id": "it_1"}
+                    )
+                    self.assertTrue(server.paused)
+                    self.assertFalse(server.goal_active)
+                    await voice._handle_upstream_event(
+                        {"type": "conversation.item.input_audio_transcription.failed", "item_id": "it_1"}
+                    )
+                    self.assertFalse(server.paused)
+                    self.assertTrue(server.goal_active)
+
+                    # Multi-segment VAD keeps motion held until all pending speech segments resolve.
+                    await voice._handle_upstream_event(
+                        {"type": "input_audio_buffer.speech_started", "item_id": "seg_a"}
+                    )
+                    await voice._handle_upstream_event(
+                        {"type": "input_audio_buffer.speech_started", "item_id": "seg_b"}
+                    )
+                    self.assertTrue(server.paused)
+                    await voice._handle_upstream_event(
+                        {"type": "conversation.item.input_audio_transcription.failed", "item_id": "seg_a"}
+                    )
+                    # seg_b is still pending, so motion must remain held.
+                    self.assertTrue(server.paused)
+                    self.assertFalse(server.goal_active)
+                    await voice._handle_upstream_event(
+                        {"type": "conversation.item.input_audio_transcription.failed", "item_id": "seg_b"}
+                    )
+                    self.assertFalse(server.paused)
+                    self.assertTrue(server.goal_active)
+
+                    # Stale side-channel reply dropped cleanly if a new instruction arrives mid-query.
+                    orig_gen = server.transport.generate
+
+                    async def _slow_or_fail_gen(messages: list[dict[str, Any]], **kw: Any) -> ModelTurnResult:
+                        last_txt = str(messages[-1]["content"][0]["text"])
+                        if "FAIL_ME" in last_txt:
+                            raise RuntimeError("transient 429")
+                        if "SLOW_QA" in last_txt:
+                            await asyncio.sleep(0.12)
+                        return await orig_gen(messages, **kw)
+
+                    server.transport.generate = _slow_or_fail_gen  # type: ignore[method-assign]
+                    ask_task = asyncio.create_task(
+                        client.post(base + "/ask", headers=headers, data=json.dumps({"text": "SLOW_QA"}))
+                    )
+                    await asyncio.sleep(0.03)
+                    await client.post(
+                        base + "/instruction",
+                        headers=headers,
+                        data=json.dumps({"text": "桌面上的黑碗放到白盘子里"}),
+                    )
+                    r_stale = await ask_task
+                    stale_body = await r_stale.json()
+                    await r_stale.release()
+                    self.assertFalse(stale_body["ok"])
+                    self.assertTrue(stale_body.get("stale"))
+                    st_after_stale = await (await client.get(base + "/state")).json()
+                    self.assertEqual(st_after_stale["goal"], "桌面上的黑碗放到白盘子里")
+                    self.assertTrue(st_after_stale["goal_active"])
+
+                    async with client.post(
+                        base + "/ask",
+                        headers=headers,
+                        data=json.dumps({"text": "FAIL_ME"}),
+                    ) as r_err:
+                        self.assertEqual(r_err.status, 200)
+                        err_body = await r_err.json()
+                    self.assertFalse(err_body["ok"])
+                    self.assertIn("transient 429", err_body["error"])
+                    server.transport.generate = orig_gen  # type: ignore[method-assign]
+
+                    # Speech onset/abort while already paused must NOT accidentally unpause the robot.
+                    await client.post(base + "/speech", headers=headers, data=json.dumps({"hold": True}))
+                    async with client.post(
+                        base + "/speech",
+                        headers=headers,
+                        data=json.dumps({"hold": False}),
+                    ) as r_stay_paused:
+                        self.assertTrue((await r_stay_paused.json())["paused"])
+
+                    # Once running again, browser /speech hold pauses active motion and auto-resumes on abort.
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "继续"}))
+                    async with client.post(
+                        base + "/speech",
+                        headers=headers,
+                        data=json.dumps({"hold": True}),
+                    ) as r_sh1:
+                        self.assertEqual(r_sh1.status, 200)
+                        self.assertTrue((await r_sh1.json())["paused"])
+                    async with client.post(
+                        base + "/speech",
+                        headers=headers,
+                        data=json.dumps({"hold": False}),
+                    ) as r_sh0:
+                        self.assertEqual(r_sh0.status, 200)
+                        self.assertFalse((await r_sh0.json())["paused"])
+                    self.assertTrue(server.goal_active)
+
+                    # After explicit /stop, asking a read-only question leaves status Ready rather than Paused.
+                    await client.post(base + "/stop", headers=headers, data="{}")
+                    await client.post(
+                        base + "/ask",
+                        headers=headers,
+                        data=json.dumps({"text": "桌面上有哪些东西？"}),
+                    )
+                    st_after_stop_qa = await (await client.get(base + "/state")).json()
+                    self.assertFalse(st_after_stop_qa["paused"])
+                    self.assertEqual(st_after_stop_qa["status"], "Ready")
+
+                    # Cancel clears the active goal completely.
+                    await client.post(base + "/instruction", headers=headers, data=json.dumps({"text": "取消任务"}))
+                    st_cancel = await (await client.get(base + "/state")).json()
+                    self.assertEqual(st_cancel["goal"], "")
+                    self.assertFalse(st_cancel["paused"])
+                    self.assertFalse(st_cancel["goal_active"])
+            finally:
+                await server.close()
 
         asyncio.run(_scenario())
 

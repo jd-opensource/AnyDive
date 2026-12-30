@@ -156,7 +156,13 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--max-concurrent-requests", type=int, default=2, help="Bounded overlapping HTTP+SSE request slots (default: 2).")
     st.add_argument("--no-interrupt-on-change", action="store_true")
     st.add_argument("--stable-prefix", action="store_true", help="Keep system prompt immutable across instruction updates for prefix KV-cache reuse.")
-    st.add_argument("--adaptive-effort", action="store_true")
+    st.add_argument("--adaptive-effort", action="store_true", help="Adapt reasoning effort across coarse, fine, stalled, and interrupted phases.")
+    st.add_argument(
+        "--initial-effort",
+        default=None,
+        choices=["low", "medium", "high", "xhigh"],
+        help="Starting effort gear when --adaptive-effort is enabled (default: low).",
+    )
     st.add_argument("--max-wall-s", type=float, default=240.0)
     st.add_argument("--max-actions", type=int, default=60)
     st.add_argument("--max-frames", type=int, default=600)
@@ -208,6 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     lv.add_argument("--max-concurrent-requests", type=int, default=2)
     lv.add_argument("--no-interrupt-on-change", action="store_true")
     lv.add_argument("--stable-prefix", action="store_true", help="Keep system prompt immutable across instruction updates for prefix KV-cache reuse.")
+    lv.add_argument("--adaptive-effort", action="store_true", help="Adapt reasoning effort across coarse, fine, stalled, and interrupted phases.")
     lv.add_argument("--video-frames-per-turn", type=int, default=2)
     lv.add_argument("--voice-model", default="gpt-4o-realtime-preview", help="OpenAI Realtime voice session model.")
     lv.add_argument("--transcription-model", default="gpt-4o-mini-transcribe", help="Realtime VAD transcription model.")
@@ -490,6 +497,7 @@ async def _cmd_stream(args: argparse.Namespace) -> int:
         interrupt_on_scene_change=not args.no_interrupt_on_change,
         stable_system_prompt=args.stable_prefix,
         adaptive_effort=args.adaptive_effort,
+        initial_effort=args.initial_effort or ("low" if args.adaptive_effort else "xhigh"),
         video_frames_per_turn=args.video_frames_per_turn,
         sampling=sampling,
     )
@@ -641,6 +649,12 @@ async def _cmd_live(args: argparse.Namespace) -> int:
         and bool(base_url)
         and bool(resolved_key)
     )
+    initial_effort = "low"
+    if args.reasoning_effort == "medium":
+        initial_effort = "medium"
+    elif args.reasoning_effort in ("high", "xhigh"):
+        initial_effort = "xhigh"
+
     live_cfg = LiveConsoleConfig(
         benchmark=args.benchmark,
         host=args.host,
@@ -664,6 +678,8 @@ async def _cmd_live(args: argparse.Namespace) -> int:
         voice_model=args.voice_model,
         transcription_model=args.transcription_model,
         sampling=sampling,
+        adaptive_effort=args.adaptive_effort,
+        initial_effort=initial_effort,
     )
 
     console = LiveConsoleServer(
