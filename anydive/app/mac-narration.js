@@ -12,8 +12,26 @@ function parseVoices(output) {
   });
 }
 
+function normalizeLocale(preferred = "auto") {
+  if (typeof preferred !== "string") return "auto";
+  const cleaned = preferred.trim().replaceAll("_", "-");
+  if (!cleaned) return "auto";
+  const lower = cleaned.toLowerCase();
+  if (lower === "auto") return "auto";
+  if (lower === "en") return "en-US";
+  if (lower === "yue" || lower.startsWith("yue-")) return "zh-HK";
+  if (lower === "zh" || lower === "zh-hans" || lower.startsWith("zh-hans-"))
+    return "zh-CN";
+  if (lower === "zh-hant" || lower.startsWith("zh-hant-"))
+    return /-(?:hk|mo)$/.test(lower) ? "zh-HK" : "zh-TW";
+  if (lower === "zh-cn" || lower === "zh-sg") return "zh-CN";
+  if (lower === "zh-tw") return "zh-TW";
+  if (lower === "zh-hk" || lower === "zh-mo") return "zh-HK";
+  return cleaned;
+}
+
 function narrationLanguage(text, preferred = "auto") {
-  const locale = preferred.replaceAll("_", "-");
+  const locale = normalizeLocale(preferred);
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return "ja-JP";
   if (/\p{Script=Hangul}/u.test(text)) return "ko-KR";
   if (/\p{Script=Han}/u.test(text))
@@ -24,17 +42,18 @@ function narrationLanguage(text, preferred = "auto") {
 }
 
 function selectVoice(voices, locale) {
-  const language = locale.split("-")[0];
+  const target = normalizeLocale(locale);
+  const language = target.split("-")[0];
   const match = voices.filter((voice) => {
-    if (voice.locale === locale) return true;
+    if (voice.locale === target) return true;
     if (voice.locale.split("-")[0] !== language) return false;
     // Cantonese and Mandarin are distinct: do not silently swap dialects.
     return (
-      language !== "zh" || (locale !== "zh-HK" && voice.locale !== "zh-HK")
+      language !== "zh" || (target !== "zh-HK" && voice.locale !== "zh-HK")
     );
   });
   const score = (voice) =>
-    (voice.locale === locale ? 100 : 0) +
+    (voice.locale === target ? 100 : 0) +
     (/\bPremium\b/i.test(voice.name)
       ? 20
       : /\bEnhanced\b/i.test(voice.name)

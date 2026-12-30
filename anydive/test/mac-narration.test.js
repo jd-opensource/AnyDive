@@ -160,6 +160,17 @@ test("Chinese narration chooses an installed Mandarin voice even when macOS defa
   assert.equal(selectVoice(voices, "zh-TW").name, "Meijia");
   assert.equal(selectVoice(voices, "zh-HK").name, "Sinji");
   assert.equal(narrationLanguage("你想用哪種方式？", "zh-TW"), "zh-TW");
+  assert.equal(narrationLanguage("你想用哪种方式？", "zh-Hans"), "zh-CN");
+  assert.equal(narrationLanguage("你想用哪種方式？", "zh-Hant"), "zh-TW");
+  assert.equal(narrationLanguage("你想用哪種方式？", "zh-Hant-HK"), "zh-HK");
+  assert.equal(narrationLanguage("你想點樣做？", "yue"), "zh-HK");
+  assert.equal(narrationLanguage("你好。", "zh"), "zh-CN");
+  assert.equal(narrationLanguage("What next?", "yue"), "en-US");
+  assert.equal(narrationLanguage("What next?", ""), "en-US");
+  assert.equal(narrationLanguage("What next?", "en"), "en-US");
+  assert.equal(selectVoice(voices, "zh-Hans").name, "Tingting (Enhanced)");
+  assert.equal(selectVoice(voices, "zh-Hant").name, "Meijia");
+  assert.equal(selectVoice(voices, "yue").name, "Sinji");
   assert.equal(
     narrationLanguage("Which papers should I open?", "zh-CN"),
     "en-US",
