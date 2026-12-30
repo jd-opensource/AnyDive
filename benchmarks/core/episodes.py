@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import random
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
@@ -111,13 +111,18 @@ def stratified_subset(
     if total >= len(episodes):
         return list(episodes)
 
-    base = total // len(sources)
-    remainder = total % len(sources)
-    for i, src in enumerate(sources):
-        quota = min(len(by_source[src]), base + (1 if i < remainder else 0))
+    quotas = dict.fromkeys(sources, 0)
+    available = deque(sources)
+    for _ in range(total):
+        src = available.popleft()
+        quotas[src] += 1
+        if quotas[src] < len(by_source[src]):
+            available.append(src)
+
+    for src in sources:
         pool = list(by_source[src])
         rng.shuffle(pool)
-        selected.extend(sorted(pool[:quota], key=lambda e: e.index))
+        selected.extend(sorted(pool[: quotas[src]], key=lambda e: e.index))
     return selected
 
 

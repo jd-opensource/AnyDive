@@ -4,6 +4,7 @@ import unittest
 from collections import Counter
 
 from benchmarks.core.episodes import load_episodes, parse_int_ranges, stratified_subset
+from benchmarks.core.schema import EpisodeSpec
 from benchmarks.envs import resolve_split_path
 
 
@@ -29,6 +30,17 @@ class EpisodeConfigTests(unittest.TestCase):
             dict(Counter(e.data_source for e in sub_a)),
             {"libero_goal": 50, "libero_spatial": 50, "libero_object": 50, "libero_10": 50},
         )
+
+    def test_subset_redistributes_quota_from_exhausted_sources(self) -> None:
+        episodes = [
+            EpisodeSpec("libero", source, "libero", {}, index=index)
+            for source, count in (("goal", 1), ("object", 6), ("spatial", 6))
+            for index in range(count)
+        ]
+        subset = stratified_subset(episodes, total=9, seed=42)
+        self.assertEqual(Counter(ep.data_source for ep in subset), {"goal": 1, "object": 4, "spatial": 4})
+        self.assertEqual(len({ep.uid for ep in subset}), 9)
+        self.assertEqual(subset, stratified_subset(episodes, total=9, seed=42))
 
     def test_robodojo_official_328_episodes(self) -> None:
         eps = load_episodes(resolve_split_path("robodojo", "all"), benchmark="robodojo")
