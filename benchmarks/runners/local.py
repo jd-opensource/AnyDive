@@ -23,7 +23,7 @@ def _episode_key(env_args: dict[str, Any]) -> str:
 
 
 def _resume_records(
-    traj_path: Path, eval_path: Path, step: int, model: str
+    traj_path: Path, eval_path: Path, step: int, model: str, selected_keys: set[str]
 ) -> list[dict[str, Any]]:
     """Treat the trajectory log as authoritative, even between the two writes."""
     records = []
@@ -49,6 +49,12 @@ def _resume_records(
                 raise ValueError(
                     f"Cannot resume {traj_path}: model mismatch "
                     f"(saved {tag['model']!r}, requested {model!r}). Use a separate output directory."
+                )
+            env_args = record.get("env_args")
+            if not isinstance(env_args, dict) or _episode_key(env_args) not in selected_keys:
+                raise ValueError(
+                    f"Cannot resume {traj_path}: saved episode outside the current episode selection. "
+                    "Restore the original selection or use a separate output directory."
                 )
             records.append(record)
 
@@ -112,11 +118,10 @@ class AsyncEvalRunner:
             raise ValueError(f"Cannot resume {eval_path} without its trajectory log")
         if self.resume and traj_path.exists():
             completed_records = _resume_records(
-                traj_path, eval_path, self.step, self.agent.transport.model_name
+                traj_path, eval_path, self.step, self.agent.transport.model_name,
+                selected_keys={_episode_key(ep.env_args) for ep in episodes},
             )
-            for rec in completed_records:
-                if isinstance(rec.get("env_args"), dict):
-                    completed_keys.add(_episode_key(rec["env_args"]))
+            completed_keys = {_episode_key(rec["env_args"]) for rec in completed_records}
         else:
             for p in (traj_path, eval_path, eval_summary_path, rich_summary_path, progress_path):
                 if p.exists():

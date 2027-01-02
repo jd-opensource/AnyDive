@@ -62,6 +62,15 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
                 split="smoke",
                 resume=True,
             )
+            # Switching the data source must not pull in results from the old selection.
+            traj = out_dir / "trajectories.jsonl"
+            export = out_dir / "eval_0.jsonl"
+            export.write_bytes(b"partial")
+            before = (traj.read_bytes(), export.read_bytes())
+            with self.assertRaisesRegex(ValueError, "episode selection"):
+                await resumed_runner.run(episodes[2:])
+            self.assertEqual((traj.read_bytes(), export.read_bytes()), before)
+
             full_summary = await resumed_runner.run(episodes)
             self.assertEqual(full_summary["episodes"], 4)
             self.assertAlmostEqual(full_summary["score"], 1.0)
